@@ -10,7 +10,8 @@ const config = {
         default: "arcade",
         arcade: { debug: false }
     },
-    scene: { create, update }
+    scene: { preload, create, update }
+    
 };
 
 const game = new Phaser.Game(config);
@@ -25,9 +26,36 @@ let touchDirs = {
     left: false,
     right: false
 };
+let lastFacing = "down";
+
+function preload() {
+    this.load.image("playerRaw", "Polish_20261225_134029906.jpg");
+}
+
 
 function create() {
     const scene = this;
+
+    // 3x4 spritesheet slicer
+    const rawImg = scene.textures.get("playerRaw").getSourceImage();
+    const frameW = Math.floor(rawImg.width / 3);
+    const frameH = Math.floor(rawImg.height / 4);
+
+    const sheetCanvas = document.createElement("canvas");
+    sheetCanvas.width = frameW * 3;
+    sheetCanvas.height = frameH * 4;
+    const sctx = sheetCanvas.getContext("2d");
+    sctx.imageSmoothingEnabled = false;
+    sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
+
+    scene.textures.addSpriteSheet("playerSheet", sheetCanvas, {
+        frameWidth: frameW,
+        frameHeight: frameH
+    });
+
+    // Island ground
+    for (let y = 0; y < 30; y++) {
+
 
     // Island ground
     for (let y = 0; y < 30; y++) {
@@ -73,12 +101,29 @@ function create() {
     }
 
     // Player
-    player = scene.add.rectangle(
-        640, 480, 18, 25, 0xe6b58c
-    );
+    player = scene.physics.add.sprite(640, 480, "playerSheet", 1);
+player.setCollideWorldBounds(true);
+player.body.setSize(Math.floor(frameW * 0.6), Math.floor(frameH * 0.5));
+player.body.setOffset(Math.floor(frameW * 0.2), Math.floor(frameH * 0.45));
 
-    scene.physics.add.existing(player);
-    player.body.setCollideWorldBounds(true);
+scene.physics.add.collider(player, trees);
+
+const anims = [
+    { key: "walk-down",  frames: [0, 1, 2, 1] },
+    { key: "walk-left",  frames: [3, 4, 5, 4] },
+    { key: "walk-right", frames: [6, 7, 8, 7] },
+    { key: "walk-up",    frames: [9, 10, 11, 10] }
+];
+
+anims.forEach(a => {
+    scene.anims.create({
+        key: a.key,
+        frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
+        frameRate: 8,
+        repeat: -1
+    });
+});
+
 
     scene.physics.add.collider(player, trees);
 
@@ -139,22 +184,32 @@ function update() {
     const speed = 150;
     const body = player.body;
 
-    body.setVelocity(0);
+    let vx = 0;
+    let vy = 0;
 
-    if (cursors.left.isDown || keys.A.isDown || touchDirs.left) {
-        body.setVelocityX(-speed);
-    } else if (cursors.right.isDown || keys.D.isDown || touchDirs.right) {
-        body.setVelocityX(speed);
+    if (cursors.left.isDown || keys.A.isDown || touchDirs.left) vx -= 1;
+    if (cursors.right.isDown || keys.D.isDown || touchDirs.right) vx += 1;
+    if (cursors.up.isDown || keys.W.isDown || touchDirs.up) vy -= 1;
+    if (cursors.down.isDown || keys.S.isDown || touchDirs.down) vy += 1;
+
+    if (vx !== 0 || vy !== 0) {
+        const len = Math.hypot(vx, vy);
+        body.setVelocity((vx / len) * speed, (vy / len) * speed);
+
+        if (Math.abs(vx) > Math.abs(vy)) {
+            lastFacing = vx < 0 ? "left" : "right";
+        } else {
+            lastFacing = vy < 0 ? "up" : "down";
+        }
+        player.anims.play("walk-" + lastFacing, true);
+    } else {
+        body.setVelocity(0, 0);
+        player.anims.stop();
+        const idleFrame = { down: 1, left: 4, right: 7, up: 10 }[lastFacing];
+        player.setFrame(idleFrame);
     }
-
-    if (cursors.up.isDown || keys.W.isDown || touchDirs.up) {
-        body.setVelocityY(-speed);
-    } else if (cursors.down.isDown || keys.S.isDown || touchDirs.down) {
-        body.setVelocityY(speed);
-    }
-
-    body.velocity.normalize().scale(speed);
 }
+
 
 function interact(scene) {
     let closest = null;
