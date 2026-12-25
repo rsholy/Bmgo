@@ -1,4 +1,3 @@
-
 const config = {
     type: Phaser.AUTO,
     width: 480,
@@ -11,7 +10,6 @@ const config = {
         arcade: { debug: false }
     },
     scene: { preload, create, update }
-    
 };
 
 const game = new Phaser.Game(config);
@@ -32,7 +30,6 @@ function preload() {
     this.load.image("playerRaw", "Polish_20261225_134029906.jpg");
 }
 
-
 function create() {
     const scene = this;
 
@@ -52,10 +49,6 @@ function create() {
         frameWidth: frameW,
         frameHeight: frameH
     });
-
-    // Island ground
-    for (let y = 0; y < 30; y++) {
-
 
     // Island ground
     for (let y = 0; y < 30; y++) {
@@ -102,30 +95,27 @@ function create() {
 
     // Player
     player = scene.physics.add.sprite(640, 480, "playerSheet", 1);
-player.setCollideWorldBounds(true);
-player.body.setSize(Math.floor(frameW * 0.6), Math.floor(frameH * 0.5));
-player.body.setOffset(Math.floor(frameW * 0.2), Math.floor(frameH * 0.45));
-
-scene.physics.add.collider(player, trees);
-
-const anims = [
-    { key: "walk-down",  frames: [0, 1, 2, 1] },
-    { key: "walk-left",  frames: [3, 4, 5, 4] },
-    { key: "walk-right", frames: [6, 7, 8, 7] },
-    { key: "walk-up",    frames: [9, 10, 11, 10] }
-];
-
-anims.forEach(a => {
-    scene.anims.create({
-        key: a.key,
-        frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
-        frameRate: 8,
-        repeat: -1
-    });
-});
-
+    player.setCollideWorldBounds(true);
+    player.body.setSize(Math.floor(frameW * 0.6), Math.floor(frameH * 0.5));
+    player.body.setOffset(Math.floor(frameW * 0.2), Math.floor(frameH * 0.45));
 
     scene.physics.add.collider(player, trees);
+
+    const anims = [
+        { key: "walk-down",  frames: [0, 1, 2, 1] },
+        { key: "walk-left",  frames: [3, 4, 5, 4] },
+        { key: "walk-right", frames: [6, 7, 8, 7] },
+        { key: "walk-up",    frames: [9, 10, 11, 10] }
+    ];
+
+    anims.forEach(a => {
+        scene.anims.create({
+            key: a.key,
+            frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
+            frameRate: 8,
+            repeat: -1
+        });
+    });
 
     // World and camera
     scene.physics.world.setBounds(0, 0, 1280, 960);
@@ -209,7 +199,6 @@ function update() {
         player.setFrame(idleFrame);
     }
 }
-
 
 function interact(scene) {
     let closest = null;
