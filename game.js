@@ -8,25 +8,17 @@ const config = {
     pixelArt: true,
     physics: {
         default: "arcade",
-        arcade: {
-            debug: false
-        }
+        arcade: { debug: false }
     },
-    scene: {
-        create: create,
-        update: update
-    }
+    scene: { create, update }
 };
 
 const game = new Phaser.Game(config);
 
-let player;
-let cursors;
-let keys;
-let trees;
+let player, cursors, keys, trees;
 let wood = 0;
-let woodText;
-let messageText;
+let woodText, messageText;
+
 let touchDirs = {
     up: false,
     down: false,
@@ -40,15 +32,15 @@ function create() {
     // Island ground
     for (let y = 0; y < 30; y++) {
         for (let x = 0; x < 40; x++) {
-            const edge = x < 3 || y < 3 || x > 36 || y > 26;
-
-            const color = edge ? 0xe5cf8a : 0x368c47;
+            const edge =
+                x < 3 || y < 3 || x > 36 || y > 26;
 
             scene.add.rectangle(
                 x * 32 + 16,
                 y * 32 + 16,
-                32, 32, color
-            ).setDepth(0);
+                32, 32,
+                edge ? 0xe5cf8a : 0x368c47
+            );
         }
     }
 
@@ -65,7 +57,7 @@ function create() {
         }
     }
 
-    // Create trees
+    // Trees
     trees = scene.physics.add.staticGroup();
 
     for (let i = 0; i < 55; i++) {
@@ -86,7 +78,6 @@ function create() {
     );
 
     scene.physics.add.existing(player);
-
     player.body.setCollideWorldBounds(true);
 
     scene.physics.add.collider(player, trees);
@@ -97,11 +88,11 @@ function create() {
     scene.cameras.main.setBounds(0, 0, 1280, 960);
     scene.cameras.main.startFollow(player, true, 0.08, 0.08);
 
-    // Controls
+    // Keyboard
     cursors = scene.input.keyboard.createCursorKeys();
     keys = scene.input.keyboard.addKeys("W,A,S,D,E");
 
-    // HUD
+    // Game HUD
     woodText = scene.add.text(12, 12, "Wood: 0", {
         fontSize: "16px",
         color: "#ffffff",
@@ -109,34 +100,42 @@ function create() {
         padding: 8
     }).setScrollFactor(0).setDepth(10);
 
-    messageText = scene.add.text(12, 52, "Welcome to the island!", {
-        fontSize: "12px",
-        color: "#ffffff",
-        backgroundColor: "#263b38",
-        padding: 5
-    }).setScrollFactor(0).setDepth(10);
+    messageText = scene.add.text(
+        12, 52, "Welcome to the island!", {
+            fontSize: "12px",
+            color: "#ffffff",
+            backgroundColor: "#263b38",
+            padding: 5
+        }
+    ).setScrollFactor(0).setDepth(10);
 
+    // Interaction
     scene.input.keyboard.on("keydown-E", () => {
         interact(scene);
     });
-}
-document.querySelectorAll("[data-dir]").forEach(button => {
-    const dir = button.dataset.dir;
 
-    button.addEventListener("pointerdown", e => {
-        e.preventDefault();
-        touchDirs[dir] = true;
-    });
+    // Mobile controls
+    document.querySelectorAll("[data-dir]").forEach(button => {
+        const dir = button.dataset.dir;
 
-    ["pointerup", "pointerleave", "pointercancel"].forEach(event => {
-        button.addEventListener(event, () => {
-            touchDirs[dir] = false;
+        button.addEventListener("pointerdown", e => {
+            e.preventDefault();
+            touchDirs[dir] = true;
         });
+
+        const release = () => {
+            touchDirs[dir] = false;
+        };
+
+        button.addEventListener("pointerup", release);
+        button.addEventListener("pointerleave", release);
+        button.addEventListener("pointercancel", release);
     });
-});
+}
 
 function update() {
-    function update() {
+    if (!player || !player.body) return;
+
     const speed = 150;
     const body = player.body;
 
@@ -162,6 +161,8 @@ function interact(scene) {
     let distance = 50;
 
     trees.children.iterate(tree => {
+        if (!tree.active) return;
+
         const d = Phaser.Math.Distance.Between(
             player.x, player.y,
             tree.x, tree.y
@@ -174,13 +175,11 @@ function interact(scene) {
     });
 
     if (closest) {
-        wood += 1;
+        wood++;
         woodText.setText("Wood: " + wood);
         messageText.setText("You collected wood!");
-        
         closest.destroy();
     } else {
         messageText.setText("Nothing nearby!");
     }
 }
-
