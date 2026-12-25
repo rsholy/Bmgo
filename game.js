@@ -41,11 +41,28 @@ function create() {
     const sheetCanvas = document.createElement("canvas");
     sheetCanvas.width = frameW * 3;
     sheetCanvas.height = frameH * 4;
-    const sctx = sheetCanvas.getContext("2d");
-    sctx.imageSmoothingEnabled = false;
-    sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
+                const sctx = sheetCanvas.getContext("2d");
+            if (sctx) {
+                sctx.imageSmoothingEnabled = false;
+                sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
 
-    scene.textures.addSpriteSheet("playerSheet", sheetCanvas, {
+                // Remove white/near-white background pixels
+                const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+                const data = imgData.data;
+                const threshold = 240;
+
+                for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i];
+                    const g = data[i + 1];
+                    const b = data[i + 2];
+                    if (r >= threshold && g >= threshold && b >= threshold) {
+                        data[i + 3] = 0;
+                    }
+                }
+                sctx.putImageData(imgData, 0, 0);
+
+                if (scene.textures.exists("playerSheet")) {
+sheetCanvas, {
         frameWidth: frameW,
         frameHeight: frameH
     });
