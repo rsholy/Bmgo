@@ -41,28 +41,36 @@ function create() {
     const sheetCanvas = document.createElement("canvas");
     sheetCanvas.width = frameW * 3;
     sheetCanvas.height = frameH * 4;
-                const sctx = sheetCanvas.getContext("2d");
-            if (sctx) {
-                sctx.imageSmoothingEnabled = false;
-                sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
+    const sctx = sheetCanvas.getContext("2d");
 
-                // Remove white/near-white background pixels
-                const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
-                const data = imgData.data;
-                const threshold = 240;
+    if (sctx) {
+        sctx.imageSmoothingEnabled = false;
+        sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
 
-                for (let i = 0; i < data.length; i += 4) {
-                    const r = data[i];
-                    const g = data[i + 1];
-                    const b = data[i + 2];
-                    if (r >= threshold && g >= threshold && b >= threshold) {
-                        data[i + 3] = 0;
-                    }
+        // Remove white/near-white background pixels
+        try {
+            const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+            const data = imgData.data;
+            const threshold = 240;
+
+            for (let i = 0; i < data.length; i += 4) {
+                const r = data[i];
+                const g = data[i + 1];
+                const b = data[i + 2];
+                if (r >= threshold && g >= threshold && b >= threshold) {
+                    data[i + 3] = 0;
                 }
-                sctx.putImageData(imgData, 0, 0);
+            }
+            sctx.putImageData(imgData, 0, 0);
+        } catch (err) {
+            console.warn("Could not strip white background:", err);
+        }
+    }
 
-                if (scene.textures.exists("playerSheet")) {
-sheetCanvas, {
+    if (scene.textures.exists("playerSheet")) {
+        scene.textures.remove("playerSheet");
+    }
+    scene.textures.addSpriteSheet("playerSheet", sheetCanvas, {
         frameWidth: frameW,
         frameHeight: frameH
     });
@@ -126,12 +134,14 @@ sheetCanvas, {
     ];
 
     anims.forEach(a => {
-        scene.anims.create({
-            key: a.key,
-            frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
-            frameRate: 8,
-            repeat: -1
-        });
+        if (!scene.anims.exists(a.key)) {
+            scene.anims.create({
+                key: a.key,
+                frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
+                frameRate: 8,
+                repeat: -1
+            });
+        }
     });
 
     // World and camera
