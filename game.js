@@ -1,4 +1,4 @@
-// ISLAND: LOST — Beta 0.3
+// ISLAND: LOST — beta.03
 const config = {
     type: Phaser.AUTO,
     width: window.innerWidth,
@@ -24,7 +24,9 @@ let wood = 0;
 let hp = 100;
 let day = 1;
 let hasAxe = false;
-let woodText, messageText, nightOverlay, cycleTimerText;
+let campfireCount = 0;
+let isCrouching = false;
+let nightOverlay;
 let lastFacing = "down";
 let spriteReady = false;
 let cycleElapsedMs = 0;
@@ -40,33 +42,68 @@ const touchDirs = {
     right: false
 };
 
-function setStatusMessage(text) {
-    if (messageText && messageText.active) {
-        messageText.setText(text);
+function stopAllMovement() {
+    touchDirs.up = false;
+    touchDirs.down = false;
+    touchDirs.left = false;
+    touchDirs.right = false;
+    if (player && player.body) {
+        player.body.setVelocity(0, 0);
     }
+}
+
+function toggleCrouchStop() {
+    stopAllMovement();
+    isCrouching = !isCrouching;
+    const btn = document.getElementById("btn-stop");
+    if (btn) {
+        btn.classList.toggle("crouching", isCrouching);
+        btn.textContent = isCrouching ? "CROUCH" : "STOP";
+    }
+    if (player) {
+        player.setScale(isCrouching ? 0.92 : 1, isCrouching ? 0.8 : 1);
+    }
+    setStatusMessage(isCrouching ? "Stopped (Crouching)." : "Standing.");
+}
+
+function closePanels() {
+    document.getElementById("craft-panel")?.classList.remove("open");
+    document.getElementById("bag-panel")?.classList.remove("open");
+}
+
+function setStatusMessage(text) {
     const el = document.getElementById("message");
     if (el) el.textContent = text;
 }
 
 function syncHud() {
-    if (woodText && woodText.active) {
-        woodText.setText(`Wood: ${wood} | HP: ${hp} | Day ${day}`);
-    }
-    const woodEl = document.getElementById("wood");
-    if (woodEl) woodEl.textContent = String(wood);
+    const remainingSec = Math.max(
+        0,
+        Math.ceil(
+            (CYCLE_DURATION_MS - (cycleElapsedMs % CYCLE_DURATION_MS)) / 1000
+        )
+    );
+    const mins = Math.floor(remainingSec / 60);
+    const secs = String(remainingSec % 60).padStart(2, "0");
+    const isNight =
+        (cycleElapsedMs % CYCLE_DURATION_MS) / CYCLE_DURATION_MS >=
+        NIGHT_START_RATIO;
 
-    const hud = document.getElementById("hud");
-    if (hud) {
-        const hpNode = hud.querySelector("span:nth-child(2) b");
-        if (hpNode) hpNode.textContent = String(hp);
-        const locNode = hud.querySelector("span:nth-child(3)");
-        if (locNode) {
-            const isNight =
-                (cycleElapsedMs % CYCLE_DURATION_MS) / CYCLE_DURATION_MS >=
-                NIGHT_START_RATIO;
-            locNode.textContent = isNight ? `🌙 Night ${day}` : `☀️ Day ${day}`;
-        }
+    const hudWood = document.getElementById("hud-wood");
+    const hudHp = document.getElementById("hud-hp");
+    const hudTime = document.getElementById("hud-time");
+    if (hudWood) hudWood.textContent = String(wood);
+    if (hudHp) hudHp.textContent = String(hp);
+    if (hudTime) {
+        hudTime.textContent = `${isNight ? "🌙 Night" : "☀️ Day"} ${day} · ${mins}:${secs}`;
     }
+
+    const bagWood = document.getElementById("bag-wood");
+    const bagAxe = document.getElementById("bag-axe");
+    const bagFires = document.getElementById("bag-fires");
+    if (bagWood) bagWood.textContent = String(wood);
+    if (bagAxe) bagAxe.textContent = hasAxe ? "Yes (2x Wood)" : "No";
+    if (bagFires) bagFires.textContent = String(campfireCount);
 }
 
 function preload() {
@@ -87,7 +124,7 @@ function createTreeTexture(scene) {
     ctx.fillStyle = "#4d2d16";
     ctx.fillRect(17, 24, 3, 14);
 
-    // Canopy layers
+    // Canopy
     ctx.fillStyle = "#145326";
     ctx.fillRect(4, 12, 24, 14);
     ctx.fillRect(8, 6, 16, 8);
@@ -130,18 +167,18 @@ function create() {
         const y = Phaser.Math.Between(140, 720);
         if (Phaser.Math.Distance.Between(x, y, spawnX, spawnY) < 68) continue;
 
-        const tree = scene.add.image(x, y, "treeTex");
+        const tree = scene.add.image(x, y, "treeTex").setOrigin(0.5, 0.85);
         scene.physics.add.existing(tree, true);
-        tree.body.setSize(18, 16);
-        tree.body.setOffset(7, 22);
+        tree.body.setSize(16, 12);
+        tree.body.setOffset(8, 24);
         trees.add(tree);
     }
 
     campfires = scene.add.group();
 
     // Player spritesheet slicer
-    let frameW = 18;
-    let frameH = 25;
+    let frameW = 24;
+    let frameH = 32;
     spriteReady = false;
 
     if (scene.textures.exists("playerRaw")) {
@@ -160,20 +197,10 @@ function create() {
                 sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
 
                 try {
-                    const imgData = sctx.getImageData(
-                        0,
-                        0,
-                        sheetCanvas.width,
-                        sheetCanvas.height
-                    );
+                    const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
                     const data = imgData.data;
-                    const threshold = 240;
                     for (let i = 0; i < data.length; i += 4) {
-                        if (
-                            data[i] >= threshold &&
-                            data[i + 1] >= threshold &&
-                            data[i + 2] >= threshold
-                        ) {
+                        if (data[i] >= 240 && data[i + 1] >= 240 && data[i + 2] >= 240) {
                             data[i + 3] = 0;
                         }
                     }
@@ -191,13 +218,14 @@ function create() {
                 });
 
                 player = scene.physics.add.sprite(spawnX, spawnY, "playerSheet", 1);
+                player.setDisplaySize(28, 36);
                 player.body.setSize(
-                    Math.max(8, Math.floor(frameW * 0.6)),
-                    Math.max(8, Math.floor(frameH * 0.5))
+                    Math.max(8, Math.floor(frameW * 0.55)),
+                    Math.max(8, Math.floor(frameH * 0.45))
                 );
                 player.body.setOffset(
-                    Math.floor(frameW * 0.2),
-                    Math.floor(frameH * 0.45)
+                    Math.floor(frameW * 0.22),
+                    Math.floor(frameH * 0.5)
                 );
 
                 const anims = [
@@ -206,15 +234,11 @@ function create() {
                     { key: "walk-right", frames: [6, 7, 8, 7] },
                     { key: "walk-up", frames: [9, 10, 11, 10] }
                 ];
-
                 anims.forEach((a) => {
                     if (!scene.anims.exists(a.key)) {
                         scene.anims.create({
                             key: a.key,
-                            frames: scene.anims.generateFrameNumbers(
-                                "playerSheet",
-                                { frames: a.frames }
-                            ),
+                            frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
                             frameRate: 8,
                             repeat: -1
                         });
@@ -227,7 +251,7 @@ function create() {
     }
 
     if (!player) {
-        player = scene.add.rectangle(spawnX, spawnY, 18, 25, 0xe6b58c);
+        player = scene.add.rectangle(spawnX, spawnY, 20, 28, 0xe6b58c);
         scene.physics.add.existing(player);
     }
 
@@ -240,7 +264,7 @@ function create() {
     scene.cameras.main.startFollow(player, true, 0.08, 0.08);
 
     cursors = scene.input.keyboard.createCursorKeys();
-    keys = scene.input.keyboard.addKeys("W,A,S,D,E");
+    keys = scene.input.keyboard.addKeys("W,A,S,D,E,C");
 
     // Full-screen night lighting overlay
     nightOverlay = scene.add
@@ -253,52 +277,15 @@ function create() {
         if (nightOverlay && nightOverlay.active) {
             nightOverlay.setSize(gameSize.width, gameSize.height);
         }
-        if (cycleTimerText && cycleTimerText.active) {
-            cycleTimerText.setPosition(Math.max(12, gameSize.width - 78), 12);
-        }
     });
-
-    // Optional compact canvas HUD (HTML #hud handles main stats)
-    woodText = scene.add
-        .text(12, 12, "", {
-            fontSize: "13px",
-            color: "#ffffff",
-            backgroundColor: "#263b38",
-            padding: { x: 6, y: 4 }
-        })
-        .setScrollFactor(0)
-        .setDepth(10);
-
-    cycleTimerText = scene.add
-        .text(Math.max(12, scene.scale.width - 78), 12, "5:00", {
-            fontSize: "13px",
-            color: "#f5d879",
-            backgroundColor: "#263b38",
-            padding: { x: 6, y: 4 }
-        })
-        .setScrollFactor(0)
-        .setDepth(10);
-
-    messageText = scene.add
-        .text(12, 42, "Beta 0.3 — Survive the night!", {
-            fontSize: "11px",
-            color: "#ffffff",
-            backgroundColor: "#263b38",
-            padding: { x: 6, y: 3 }
-        })
-        .setScrollFactor(0)
-        .setDepth(10);
-
-    syncHud();
-    setStatusMessage("You woke up on a mysterious island.");
 
     scene.input.keyboard.on("keydown-E", () => interact());
     scene.input.keyboard.on("keydown-SPACE", () => interact());
+    scene.input.keyboard.on("keydown-C", () => toggleCrouchStop());
 
     // Mobile D-pad
     document.querySelectorAll("[data-dir]").forEach((button) => {
         const dir = button.dataset.dir;
-        if (!Object.prototype.hasOwnProperty.call(touchDirs, dir)) return;
         button.addEventListener("pointerdown", (e) => {
             e.preventDefault();
             touchDirs[dir] = true;
@@ -310,12 +297,42 @@ function create() {
         button.addEventListener("pointerleave", release);
         button.addEventListener("pointercancel", release);
     });
+
+    // Center Stop / Crouch button
+    const stopBtn = document.getElementById("btn-stop");
+    if (stopBtn) {
+        stopBtn.addEventListener("pointerdown", (e) => {
+            e.preventDefault();
+            toggleCrouchStop();
+        });
+    }
+
+    // Crafting & Backpack toggles
+    const toggleCraft = document.getElementById("toggle-craft");
+    const toggleBag = document.getElementById("toggle-bag");
+    const craftPanel = document.getElementById("craft-panel");
+    const bagPanel = document.getElementById("bag-panel");
+
+    if (toggleCraft && craftPanel && bagPanel) {
+        toggleCraft.addEventListener("click", () => {
+            bagPanel.classList.remove("open");
+            craftPanel.classList.toggle("open");
+        });
+    }
+    if (toggleBag && craftPanel && bagPanel) {
+        toggleBag.addEventListener("click", () => {
+            craftPanel.classList.remove("open");
+            bagPanel.classList.toggle("open");
+            syncHud();
+        });
+    }
+
+    syncHud();
 }
 
 function update(_, delta) {
     if (!player || !player.body) return;
 
-    // 5-minute day/night cycle
     const prevCycle = Math.floor(cycleElapsedMs / CYCLE_DURATION_MS);
     cycleElapsedMs += delta;
     const nextCycle = Math.floor(cycleElapsedMs / CYCLE_DURATION_MS);
@@ -328,24 +345,9 @@ function update(_, delta) {
     const isNight = cyclePos >= NIGHT_START_RATIO;
     const targetAlpha = isNight ? 0.55 : 0;
     if (nightOverlay) {
-        nightOverlay.alpha = Phaser.Math.Linear(
-            nightOverlay.alpha,
-            targetAlpha,
-            0.02
-        );
+        nightOverlay.alpha = Phaser.Math.Linear(nightOverlay.alpha, targetAlpha, 0.02);
     }
 
-    const remainingSec = Math.max(
-        0,
-        Math.ceil(
-            (CYCLE_DURATION_MS - (cycleElapsedMs % CYCLE_DURATION_MS)) / 1000
-        )
-    );
-    const mins = Math.floor(remainingSec / 60);
-    const secs = String(remainingSec % 60).padStart(2, "0");
-    if (cycleTimerText) cycleTimerText.setText(`${mins}:${secs}`);
-
-    // Night warmth / HP drain
     hpDrainAccumulatorMs += delta;
     if (hpDrainAccumulatorMs >= 4000) {
         hpDrainAccumulatorMs = 0;
@@ -354,12 +356,11 @@ function update(_, delta) {
             .some(
                 (f) =>
                     f.active &&
-                    Phaser.Math.Distance.Between(player.x, player.y, f.x, f.y) <
-                        95
+                    Phaser.Math.Distance.Between(player.x, player.y, f.x, f.y) < 95
             );
         if (isNight && !nearFire && hp > 0) {
             hp = Math.max(0, hp - 5);
-            setStatusMessage("It's cold at night! Build a campfire (3 Wood).");
+            setStatusMessage("It's cold at night! Open Crafting to build a campfire.");
         } else if (nearFire && hp < 100) {
             hp = Math.min(100, hp + 3);
         }
@@ -368,7 +369,7 @@ function update(_, delta) {
     syncHud();
 
     // Movement
-    const speed = 150;
+    const speed = isCrouching ? 75 : 150;
     const body = player.body;
     let vx = 0;
     let vy = 0;
@@ -409,12 +410,7 @@ function interact() {
 
     for (const tree of trees.getChildren()) {
         if (!tree || !tree.active) continue;
-        const d = Phaser.Math.Distance.Between(
-            player.x,
-            player.y,
-            tree.x,
-            tree.y
-        );
+        const d = Phaser.Math.Distance.Between(player.x, player.y, tree.x, tree.y);
         if (d < closestDist) {
             closest = tree;
             closestDist = d;
@@ -432,7 +428,6 @@ function interact() {
     }
 }
 
-// Crafting helpers (hooked to HTML buttons)
 function craftItem(item) {
     const scene = game.scene.scenes[0];
     if (!scene || !player) return;
@@ -440,6 +435,7 @@ function craftItem(item) {
     if (item === "campfire") {
         if (wood < 3) return setStatusMessage("Need 3 Wood for a Campfire.");
         wood -= 3;
+        campfireCount += 1;
         const fire = scene.add
             .rectangle(player.x, player.y + 18, 18, 18, 0xff7b29)
             .setDepth(4);
