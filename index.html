@@ -3,134 +3,383 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Island: Lost</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ISLAND: LOST — Beta 0.2</title>
 <style>
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  background: #101b24;
-  color: white;
-  font-family: monospace;
-  text-align: center;
+*{box-sizing:border-box}
+body{
+ margin:0;background:#14212a;color:white;
+ font-family:monospace;text-align:center;
+ touch-action:manipulation;
 }
-h1 { color: #f5d76e; }
-#game {
-  width: min(95vw, 720px);
-  height: auto;
-  image-rendering: pixelated;
-  border: 5px solid #e6d6a8;
-  background: #267c42;
+h2{color:#f4d477;margin:12px}
+#game{
+ width:100%;max-width:720px;
+ aspect-ratio:3/2;
+ border:4px solid #d5c18c;
+ image-rendering:pixelated;
+ background:#328b49;
+ display:block;margin:auto;
 }
-#info { padding: 10px; }
-button {
-  padding: 12px 20px;
-  margin: 4px;
-  background: #e6bd53;
-  border: 0;
-  font-weight: bold;
-  border-radius: 5px;
+#hud{
+ max-width:720px;margin:auto;
+ display:flex;justify-content:space-around;
+ padding:10px;background:#263b38;
 }
+#message{min-height:24px;color:#f5d879;padding:8px}
+.controls{
+ display:flex;justify-content:space-between;
+ max-width:420px;margin:8px auto;padding:5px;
+}
+.pad{display:grid;grid-template-columns:48px 48px 48px;gap:4px}
+button{
+ background:#d7b75d;color:#19251d;
+ border:2px solid #f3dfa1;
+ border-radius:8px;font-weight:bold;
+ padding:12px;font-family:monospace;
+}
+.pad button{height:43px;padding:5px}
+.action{width:85px;height:85px;border-radius:50%}
+small{color:#bdc9c5}
 </style>
 </head>
 <body>
-<h1>🏝️ ISLAND: LOST</h1>
-<p>Survive. Explore. Escape.</p>
+
+<h2>🏝️ ISLAND: LOST</h2>
+<small>BETA 0.2 — THE SURVIVAL UPDATE</small>
 
 <canvas id="game" width="480" height="320"></canvas>
 
-<div id="info">
-  <p id="status">You woke up on a mysterious island.</p>
-  <p>Wood: <span id="wood">0</span> |
-  Stone: <span id="stone">0</span></p>
+<div id="hud">
+ <span>🪵 Wood: <b id="wood">0</b></span>
+ <span>❤️ HP: <b>100</b></span>
+ <span>📍 Island</span>
 </div>
 
-<div>
-<button onclick="move(0,-1)">⬆️</button><br>
-<button onclick="move(-1,0)">⬅️</button>
-<button onclick="move(0,1)">⬇️</button>
-<button onclick="move(1,0)">➡️</button>
+<div id="message">You woke up on a mysterious island.</div>
+
+<div class="controls">
+ <div class="pad">
+  <span></span><button data-dir="up">▲</button><span></span>
+  <button data-dir="left">◀</button>
+  <button data-dir="down">▼</button>
+  <button data-dir="right">▶</button>
+ </div>
+ <button class="action" onclick="interact()">E<br>INTERACT</button>
 </div>
-<p>Use Arrow Keys or WASD to move.</p>
+<small>WASD / Arrow Keys to move · E or Space to interact</small>
 
 <script>
-const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
-ctx.imageSmoothingEnabled = false;
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+ctx.imageSmoothingEnabled=false;
 
-const tile = 32;
-const map = [
-"WWWWWWWWWWWWWWW",
-"WWSSSSSSSSSSWWW",
-"WSSGGGGGGGGSSSW",
-"WSSGTGGGGGGGSSW",
-"WSSGGGGTTGGGSSW",
-"WSSGGGGGGGGGSSW",
-"WSSGGGTTGGGGSSW",
-"WSSGGGGGGGGGSSW",
-"WSSSSSSSSSSSSSW",
-"WWWWWWWWWWWWWWW"
-];
+const TILE=32;
+const W=40,H=30;
+const map=[];
+const trees=[];
+const drops=[];
 
-let player = {x:7,y:5};
-let wood = 0, stone = 0;
+let wood=0;
+let message="You woke up on a mysterious island.";
+let last=performance.now();
+let frame=0;
+let facing="down";
+let keys={};
+let camera={x:0,y:0};
 
-function draw() {
+const player={
+ x:W*TILE/2,
+ y:H*TILE/2,
+ speed:115,
+ moving:false
+};
+
+// Generate island
+for(let y=0;y<H;y++){
+ map[y]=[];
+ for(let x=0;x<W;x++){
+  let edge=x<2||y<2||x>W-3||y>H-3;
+  map[y][x]=edge?"water":
+   (x<5||y<5||x>W-6||y>H-6)?"sand":"grass";
+ }
+}
+
+// Deterministic random decoration
+let seed=923;
+function random(){
+ seed=(seed*1664525+1013904223)>>>0;
+ return seed/4294967296;
+}
+
+for(let i=0;i<105;i++){
+ let x=4+Math.floor(random()*(W-8));
+ let y=4+Math.floor(random()*(H-8));
+ if(Math.hypot(x*TILE-player.x,y*TILE-player.y)>100){
+  if(!trees.some(t=>t.x===x*TILE&&t.y===y*TILE)){
+   trees.push({x:x*TILE,y:y*TILE,hp:3});
+  }
+ }
+}
+
+function say(text){
+ message=text;
+ document.getElementById("message").textContent=text;
+}
+
+function terrain(x,y){
+ let tx=Math.floor(x/TILE),ty=Math.floor(y/TILE);
+ if(!map[ty]||!map[ty][tx])return "water";
+ return map[ty][tx];
+}
+
+function blocked(x,y){
+ const r=9;
+ const samples=[
+  [x-r,y-r],[x+r,y-r],
+  [x-r,y+r],[x+r,y+r]
+ ];
+ for(const [sx,sy] of samples){
+  if(terrain(sx,sy)==="water")return true;
+ }
+ for(const t of trees){
+  if(Math.abs(x-(t.x+16))<23&&
+     Math.abs(y-(t.y+23))<23)return true;
+ }
+ return false;
+}
+
+function nearest(items,maxDistance){
+ let best=null,dist=maxDistance;
+ for(const item of items){
+  let d=Math.hypot(
+   player.x-(item.x+16),
+   player.y-(item.y+16)
+  );
+  if(d<dist){dist=d;best=item;}
+ }
+ return best;
+}
+
+function interact(){
+ const tree=nearest(trees,49);
+ const drop=nearest(drops,42);
+
+ if(drop){
+  drops.splice(drops.indexOf(drop),1);
+  wood++;
+  document.getElementById("wood").textContent=wood;
+  say("You collected 1 wood!");
+  return;
+ }
+
+ if(tree){
+  tree.hp--;
+  if(tree.hp<=0){
+   trees.splice(trees.indexOf(tree),1);
+   drops.push({x:tree.x,y:tree.y});
+   say("Tree chopped! A log dropped.");
+  }else{
+   say("Chop! Tree strength: "+tree.hp+"/3");
+  }
+  return;
+ }
+
+ say("Nothing nearby to interact with.");
+}
+
+function drawPlayer(){
+ let x=player.x-camera.x;
+ let y=player.y-camera.y;
+ let step=player.moving?Math.sin(frame*12)*3:0;
+
+ // Shadow
+ ctx.fillStyle="#24532c";
+ ctx.fillRect(x-9,y+7,19,5);
+
+ // Legs
+ ctx.fillStyle="#354eaa";
+ ctx.fillRect(x-7,y+1+step,5,10);
+ ctx.fillRect(x+2,y+1-step,5,10);
+
+ // Body
+ ctx.fillStyle="#d44e36";
+ ctx.fillRect(x-8,y-11,16,14);
+
+ // Head
+ ctx.fillStyle="#e8b68a";
+ ctx.fillRect(x-7,y-23,14,13);
+
+ // Hair
+ ctx.fillStyle="#593722";
+ ctx.fillRect(x-8,y-24,16,5);
+
+ // Face direction
+ ctx.fillStyle="#242020";
+ if(facing==="down"){
+  ctx.fillRect(x-4,y-15,2,2);
+  ctx.fillRect(x+3,y-15,2,2);
+ }else if(facing==="up"){
+  ctx.fillRect(x-6,y-23,12,3);
+ }else{
+  ctx.fillRect(x+(facing==="left"?-6:3),y-16,3,3);
+ }
+}
+
+function drawTree(t){
+ const x=t.x-camera.x;
+ const y=t.y-camera.y;
+ ctx.fillStyle="#704527";
+ ctx.fillRect(x+12,y+14,9,20);
+ ctx.fillStyle="#145b2c";
+ ctx.fillRect(x+2,y+1,28,23);
+ ctx.fillStyle="#247d38";
+ ctx.fillRect(x+7,y-4,18,19);
+ ctx.fillStyle="#39954a";
+ ctx.fillRect(x+10,y+1,9,7);
+
+ if(t.hp<3){
+  ctx.fillStyle="#e4d1a0";
+  ctx.font="10px monospace";
+  ctx.fillText(t.hp+"/3",x+7,y-7);
+ }
+}
+
+function draw(){
  ctx.clearRect(0,0,480,320);
- for(let y=0;y<map.length;y++){
-  for(let x=0;x<map[y].length;x++){
-   let c=map[y][x];
-   ctx.fillStyle = c==="W"?"#2479a5":
-                   c==="S"?"#e5ce83":"#348b45";
-   ctx.fillRect(x*tile,y*tile,tile,tile);
-   if(c==="T"){
-    ctx.fillStyle="#754323";
-    ctx.fillRect(x*tile+12,y*tile+15,9,15);
-    ctx.fillStyle="#17652c";
-    ctx.fillRect(x*tile+4,y*tile+2,25,22);
+
+ camera.x=Math.max(0,Math.min(
+  W*TILE-480,player.x-240));
+ camera.y=Math.max(0,Math.min(
+  H*TILE-320,player.y-160));
+
+ // Terrain
+ for(let y=0;y<H;y++){
+  for(let x=0;x<W;x++){
+   let px=x*TILE-camera.x;
+   let py=y*TILE-camera.y;
+   if(px<-32||px>480||py<-32||py>320)continue;
+
+   let type=map[y][x];
+   ctx.fillStyle=type==="water"?"#287eae":
+    type==="sand"?"#e5cf8a":"#368c47";
+   ctx.fillRect(px,py,TILE,TILE);
+
+   // small terrain details
+   if(type==="grass"&&(x*7+y*13)%9===0){
+    ctx.fillStyle="#28783b";
+    ctx.fillRect(px+7,py+10,3,3);
    }
-   if(c==="G"){
-    ctx.fillStyle="#246d36";
-    ctx.fillRect(x*tile+7,y*tile+8,3,3);
+   if(type==="water"){
+    ctx.fillStyle="#4599c1";
+    ctx.fillRect(px+5,py+9,8,2);
    }
   }
  }
- // Player
- ctx.fillStyle="#253dce";
- ctx.fillRect(player.x*tile+9,player.y*tile+12,14,15);
- ctx.fillStyle="#f0c39a";
- ctx.fillRect(player.x*tile+10,player.y*tile+3,12,11);
- ctx.fillStyle="#51321d";
- ctx.fillRect(player.x*tile+9,player.y*tile+2,14,5);
+
+ // Ground logs
+ for(const d of drops){
+  ctx.fillStyle="#88502b";
+  ctx.fillRect(d.x-camera.x+5,d.y-camera.y+13,22,9);
+  ctx.fillStyle="#d3a36b";
+  ctx.fillRect(d.x-camera.x+5,d.y-camera.y+13,4,9);
+ }
+
+ // Trees
+ for(const t of trees){
+  if(t.x-camera.x>-40&&t.x-camera.x<520&&
+     t.y-camera.y>-40&&t.y-camera.y<360){
+   drawTree(t);
+  }
+ }
+
+ drawPlayer();
+
+ // Nearby interaction hint
+ if(nearest(trees,49)||nearest(drops,42)){
+  ctx.fillStyle="white";
+  ctx.font="12px monospace";
+  ctx.fillText("E: INTERACT",180,22);
+ }
 }
 
-function move(dx,dy){
- let nx=player.x+dx, ny=player.y+dy;
- if(!map[ny] || !map[ny][nx] || map[ny][nx]==="W") return;
- player.x=nx; player.y=ny;
- if(map[ny][nx]==="T"){
-  wood+=1;
-  document.getElementById("wood").textContent=wood;
-  document.getElementById("status").textContent="You collected wood!";
+function update(dt){
+ let dx=0,dy=0;
+ if(keys.up){dy--;}
+ if(keys.down){dy++;}
+ if(keys.left){dx--;}
+ if(keys.right){dx++;}
+
+ player.moving=dx!==0||dy!==0;
+
+ if(player.moving){
+  let len=Math.hypot(dx,dy);
+  dx/=len;dy/=len;
+
+  if(Math.abs(dx)>Math.abs(dy))
+   facing=dx>0?"right":"left";
+  else facing=dy>0?"down":"up";
+
+  let nx=player.x+dx*player.speed*dt;
+  let ny=player.y+dy*player.speed*dt;
+
+  if(!blocked(nx,player.y))player.x=nx;
+  if(!blocked(player.x,ny))player.y=ny;
  }
+ frame+=dt;
+}
+
+function loop(now){
+ let dt=Math.min((now-last)/1000,0.05);
+ last=now;
+ update(dt);
  draw();
+ requestAnimationFrame(loop);
 }
 
 document.addEventListener("keydown",e=>{
- let keys={
-  ArrowUp:[0,-1],w:[0,-1],
-  ArrowDown:[0,1],s:[0,1],
-  ArrowLeft:[-1,0],a:[-1,0],
-  ArrowRight:[1,0],d:[1,0]
+ const k=e.key.toLowerCase();
+ const mapKeys={
+  arrowup:"up",w:"up",
+  arrowdown:"down",s:"down",
+  arrowleft:"left",a:"left",
+  arrowright:"right",d:"right"
  };
- if(keys[e.key]){
+ if(mapKeys[k]){
   e.preventDefault();
-  move(...keys[e.key]);
+  keys[mapKeys[k]]=true;
+ }
+ if((k==="e"||k===" ")&&!e.repeat){
+  e.preventDefault();
+  interact();
  }
 });
 
-draw();
+document.addEventListener("keyup",e=>{
+ const k=e.key.toLowerCase();
+ const mapKeys={
+  arrowup:"up",w:"up",
+  arrowdown:"down",s:"down",
+  arrowleft:"left",a:"left",
+  arrowright:"right",d:"right"
+ };
+ if(mapKeys[k])keys[mapKeys[k]]=false;
+});
+
+document.querySelectorAll("[data-dir]").forEach(button=>{
+ const dir=button.dataset.dir;
+ button.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  keys[dir]=true;
+ });
+ ["pointerup","pointerleave","pointercancel"].forEach(ev=>{
+  button.addEventListener(ev,()=>keys[dir]=false);
+ });
+});
+
+requestAnimationFrame(loop);
 </script>
 </body>
 </html>
 
+  
