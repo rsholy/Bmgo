@@ -7,86 +7,180 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>ISLAND: LOST — Beta 0.2</title>
 <style>
-*{box-sizing:border-box}
-body{
- margin:0;background:#14212a;color:white;
- font-family:monospace;text-align:center;
- touch-action:manipulation;
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #14212a;
+  color: #fff;
+  font-family: monospace;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
-h2{color:#f4d477;margin:12px}
-#game{
- width:100%;max-width:720px;
- aspect-ratio:3/2;
- border:4px solid #d5c18c;
- image-rendering:pixelated;
- background:#328b49;
- display:block;margin:auto;
-}
-#hud{
- max-width:720px;margin:auto;
- display:flex;justify-content:space-around;
- padding:10px;background:#263b38;
-}
-#message{min-height:24px;color:#f5d879;padding:8px}
-.controls{
- display:flex;justify-content:space-between;
- max-width:420px;margin:8px auto;padding:5px;
-}
-.pad{display:grid;grid-template-columns:48px 48px 48px;gap:4px}
-button{
- background:#d7b75d;color:#19251d;
- border:2px solid #f3dfa1;
- border-radius:8px;font-weight:bold;
- padding:12px;font-family:monospace;
-}
-.pad button{height:43px;padding:5px}
-.action{width:85px;height:85px;border-radius:50%}
-small{color:#bdc9c5}
- #game-root {
-    width: 100%;
-    max-width: 720px;
-    margin: auto;
+
+#game-root {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
 }
 
 #game-root canvas {
-    display: block;
-    width: 100%;
-    height: auto;
-    image-rendering: pixelated;
-    border: 4px solid #d5c18c;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  image-rendering: pixelated;
 }
+
+/* Top floating HUD */
+#hud {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 14px;
+  padding: 6px 14px;
+  background: rgba(20, 33, 42, 0.72);
+  border: 1px solid rgba(213, 193, 140, 0.6);
+  border-radius: 8px;
+  z-index: 20;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+#message {
+  position: fixed;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #f5d879;
+  background: rgba(20, 33, 42, 0.65);
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  z-index: 20;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Bottom-center craft bar */
+#craft-bar {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  z-index: 20;
+}
+
+#craft-bar button {
+  background: rgba(38, 59, 56, 0.85);
+  color: #f3dfa1;
+  border: 1px solid #d5c18c;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-family: monospace;
+  font-weight: bold;
+}
+
+/* Left side: 4-button D-pad */
+.pad {
+  position: fixed;
+  bottom: 20px;
+  left: 18px;
+  display: grid;
+  grid-template-columns: 52px 52px 52px;
+  gap: 6px;
+  z-index: 20;
+}
+
+.pad button {
+  height: 52px;
+  background: rgba(215, 183, 93, 0.65);
+  color: #19251d;
+  border: 2px solid rgba(243, 223, 161, 0.8);
+  border-radius: 10px;
+  font-size: 18px;
+  font-weight: bold;
+  padding: 0;
+  touch-action: none;
+}
+
+.pad button:active {
+  background: rgba(215, 183, 93, 0.95);
+}
+
+/* Right side: Interact button */
+.action {
+  position: fixed;
+  bottom: 32px;
+  right: 22px;
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  background: rgba(215, 183, 93, 0.72);
+  color: #19251d;
+  border: 2px solid #f3dfa1;
+  font-family: monospace;
+  font-weight: bold;
+  font-size: 13px;
+  z-index: 20;
+  touch-action: none;
+}
+
+.action:active {
+  background: rgba(215, 183, 93, 0.98);
+}
+
+button {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+ 
 </style>
 </head>
 <body>
 
-<h2>🏝️ ISLAND: LOST</h2>
-<small>BETA 0.2 — THE SURVIVAL UPDATE</small>
+<body>
+  <div id="game-root"></div>
 
-<div id="game-root"></div>
+  <div id="hud">
+    <span>🪵 Wood: <b id="wood">0</b></span>
+    <span>❤️ HP: <b>100</b></span>
+    <span>☀️ Day 1</span>
+  </div>
 
-<div id="hud">
- <span>🪵 Wood: <b id="wood">0</b></span>
- <span>❤️ HP: <b>100</b></span>
- <span>📍 Island</span>
-</div>
+  <div id="message">You woke up on a mysterious island.</div>
 
-<div id="message">You woke up on a mysterious island.</div>
-<div id="craft-bar" style="max-width:720px;margin:8px auto;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
- <button onclick="craftItem('campfire')">🔥 Campfire (3 Wood)</button>
- <button onclick="craftItem('axe')">🪓 Axe (5 Wood)</button>
- <button onclick="craftItem('bandage')">🩹 Bandage (4 Wood)</button>
-</div>
- 
-<div class="controls">
- <div class="pad">
-  <span></span><button data-dir="up">▲</button><span></span>
-  <button data-dir="left">◀</button>
-  <button data-dir="down">▼</button>
-  <button data-dir="right">▶</button>
- </div>
- <button class="action" onclick="interact()">E<br>INTERACT</button>
-</div>
-<small>WASD / Arrow Keys to move · E or Space to interact</small>
+  <div class="pad">
+    <span></span><button data-dir="up">▲</button><span></span>
+    <button data-dir="left">◀</button>
+    <button data-dir="down">▼</button>
+    <button data-dir="right">▶</button>
+  </div>
+
+  <div id="craft-bar">
+    <button onclick="craftItem('campfire')">🔥 3</button>
+    <button onclick="craftItem('axe')">🪓 5</button>
+    <button onclick="craftItem('bandage')">🩹 4</button>
+  </div>
+
+  <button class="action" onclick="interact()">E<br>CHOP</button>
+
+  <script src="game.js" defer></script>
+</body>
 
  <script src="game.js" defer></script>
 </body>
