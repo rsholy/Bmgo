@@ -1,189 +1,278 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
- <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js" defer></script>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>ISLAND: LOST — Beta 0.2</title>
-<style>
-* { box-sizing: border-box; }
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ISLAND: LOST — Beta 0.3</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
 
-html, body {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: #14212a;
-  color: #fff;
-  font-family: monospace;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #287eae;
+      font-family: monospace;
+      touch-action: none;
+    }
 
-#game-root {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-}
+    #game-root {
+      width: 100vw;
+      height: 100vh;
+    }
 
-#game-root canvas {
-  display: block;
-  width: 100% !important;
-  height: 100% !important;
-  image-rendering: pixelated;
-}
+    /* Top HUD */
+    #hud {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      background: rgba(20, 32, 30, 0.85);
+      color: #fff;
+      padding: 6px 10px;
+      border: 2px solid #8c9e9a;
+      border-radius: 6px;
+      font-size: 13px;
+      z-index: 20;
+    }
 
-/* Top floating HUD */
-#hud {
-  position: fixed;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 14px;
-  padding: 6px 14px;
-  background: rgba(20, 33, 42, 0.72);
-  border: 1px solid rgba(213, 193, 140, 0.6);
-  border-radius: 8px;
-  z-index: 20;
-  font-size: 13px;
-  white-space: nowrap;
-  pointer-events: none;
-}
+    #message {
+      position: fixed;
+      top: 46px;
+      left: 10px;
+      background: rgba(20, 32, 30, 0.78);
+      color: #f5f5f5;
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      z-index: 20;
+      max-width: 65vw;
+    }
 
-#message {
-  position: fixed;
-  top: 46px;
-  left: 50%;
-  transform: translateX(-50%);
-  color: #f5d879;
-  background: rgba(20, 33, 42, 0.65);
-  padding: 3px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  z-index: 20;
-  pointer-events: none;
-  white-space: nowrap;
-}
+    /* Top-right menu buttons (Crafting + Backpack) */
+    #side-buttons {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 25;
+    }
 
-/* Bottom-center craft bar */
-#craft-bar {
-  position: fixed;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 6px;
-  z-index: 20;
-}
+    .side-btn {
+      width: 48px;
+      height: 48px;
+      border: 2px solid #d9d0b4;
+      border-radius: 10px;
+      background: rgba(34, 48, 45, 0.9);
+      color: #fff;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
 
-#craft-bar button {
-  background: rgba(38, 59, 56, 0.85);
-  color: #f3dfa1;
-  border: 1px solid #d5c18c;
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 12px;
-  font-family: monospace;
-  font-weight: bold;
-}
+    .side-btn:active {
+      transform: scale(0.95);
+    }
 
-/* Left side: 4-button D-pad */
-.pad {
-  position: fixed;
-  bottom: 20px;
-  left: 18px;
-  display: grid;
-  grid-template-columns: 52px 52px 52px;
-  gap: 6px;
-  z-index: 20;
-}
+    /* Popup panels */
+    .panel {
+      position: fixed;
+      top: 70px;
+      right: 68px;
+      width: 210px;
+      background: rgba(22, 34, 32, 0.95);
+      color: #fff;
+      border: 2px solid #d9d0b4;
+      border-radius: 10px;
+      padding: 12px;
+      z-index: 30;
+      display: none;
+    }
 
-.pad button {
-  height: 52px;
-  background: rgba(215, 183, 93, 0.65);
-  color: #19251d;
-  border: 2px solid rgba(243, 223, 161, 0.8);
-  border-radius: 10px;
-  font-size: 18px;
-  font-weight: bold;
-  padding: 0;
-  touch-action: none;
-}
+    .panel.open {
+      display: block;
+    }
 
-.pad button:active {
-  background: rgba(215, 183, 93, 0.95);
-}
+    .panel h3 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: #f5d879;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
 
-/* Right side: Interact button */
-.action {
-  position: fixed;
-  bottom: 32px;
-  right: 22px;
-  width: 82px;
-  height: 82px;
-  border-radius: 50%;
-  background: rgba(215, 183, 93, 0.72);
-  color: #19251d;
-  border: 2px solid #f3dfa1;
-  font-family: monospace;
-  font-weight: bold;
-  font-size: 13px;
-  z-index: 20;
-  touch-action: none;
-}
+    .panel-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 12px;
+    }
 
-.action:active {
-  background: rgba(215, 183, 93, 0.98);
-}
+    .panel-item:last-child {
+      border-bottom: none;
+    }
 
-button {
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  touch-action: none;
-}
+    .craft-btn {
+      background: #4e7d4b;
+      color: #fff;
+      border: 1px solid #a8d4a4;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-family: monospace;
+      cursor: pointer;
+    }
 
- 
-</style>
+    /* Bottom-left D-pad with center Stop/Crouch button */
+    #dpad {
+      position: fixed;
+      bottom: 26px;
+      left: 16px;
+      display: grid;
+      grid-template-columns: 46px 46px 46px;
+      grid-template-rows: 46px 46px 46px;
+      gap: 4px;
+      z-index: 20;
+    }
+
+    .dpad-btn {
+      background: rgba(209, 204, 150, 0.72);
+      border: 2px solid rgba(255, 255, 255, 0.75);
+      border-radius: 8px;
+      color: #1f2d24;
+      font-size: 18px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .dpad-btn:active {
+      background: rgba(240, 234, 170, 0.95);
+    }
+
+    #btn-up { grid-column: 2; grid-row: 1; }
+    #btn-left { grid-column: 1; grid-row: 2; }
+    #btn-stop {
+      grid-column: 2;
+      grid-row: 2;
+      border-radius: 50%;
+      font-size: 10px;
+      line-height: 1.05;
+      text-align: center;
+      background: rgba(180, 110, 90, 0.8);
+      color: #fff;
+    }
+    #btn-stop.crouching {
+      background: rgba(95, 130, 190, 0.9);
+    }
+    #btn-right { grid-column: 3; grid-row: 2; }
+    #btn-down { grid-column: 2; grid-row: 3; }
+
+    /* Bottom-right Chop button */
+    #btn-chop {
+      position: fixed;
+      bottom: 36px;
+      right: 18px;
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      background: rgba(209, 204, 150, 0.82);
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      color: #1f2d24;
+      font-size: 12px;
+      font-weight: bold;
+      font-family: monospace;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      z-index: 20;
+    }
+
+    /* Tiny version label */
+    #version-label {
+      position: fixed;
+      bottom: 6px;
+      left: 56px;
+      font-size: 9px;
+      color: rgba(255, 255, 255, 0.72);
+      letter-spacing: 0.5px;
+      z-index: 20;
+      pointer-events: none;
+    }
+  </style>
 </head>
-<body>
-
 <body>
   <div id="game-root"></div>
 
   <div id="hud">
-    <span>🪵 Wood: <b id="wood">0</b></span>
-    <span>❤️ HP: <b>100</b></span>
-    <span>☀️ Day 1</span>
+    <span>🪵 <b id="hud-wood">0</b></span>
+    <span>❤️ <b id="hud-hp">100</b></span>
+    <span id="hud-time">☀️ Day 1 · 5:00</span>
   </div>
-
   <div id="message">You woke up on a mysterious island.</div>
 
-  <div class="pad">
-    <span></span><button data-dir="up">▲</button><span></span>
-    <button data-dir="left">◀</button>
-    <button data-dir="down">▼</button>
-    <button data-dir="right">▶</button>
+  <div id="side-buttons">
+    <button class="side-btn" id="toggle-craft" title="Crafting">🔨</button>
+    <button class="side-btn" id="toggle-bag" title="Backpack">🎒</button>
   </div>
 
-  <div id="craft-bar">
-    <button onclick="craftItem('campfire')">🔥 3</button>
-    <button onclick="craftItem('axe')">🪓 5</button>
-    <button onclick="craftItem('bandage')">🩹 4</button>
+  <!-- Crafting Panel -->
+  <div class="panel" id="craft-panel">
+    <h3>Crafting <button class="craft-btn" onclick="closePanels()">✕</button></h3>
+    <div class="panel-item">
+      <span>🔥 Campfire (3 Wood)</span>
+      <button class="craft-btn" onclick="craftItem('campfire')">Make</button>
+    </div>
+    <div class="panel-item">
+      <span>🪓 Axe (5 Wood)</span>
+      <button class="craft-btn" onclick="craftItem('axe')">Make</button>
+    </div>
+    <div class="panel-item">
+      <span>🩹 Bandage (4 Wood)</span>
+      <button class="craft-btn" onclick="craftItem('bandage')">Use</button>
+    </div>
   </div>
 
-  <button class="action" onclick="interact()">E<br>CHOP</button>
+  <!-- Backpack Panel -->
+  <div class="panel" id="bag-panel">
+    <h3>Backpack <button class="craft-btn" onclick="closePanels()">✕</button></h3>
+    <div class="panel-item"><span>🪵 Wood</span><b id="bag-wood">0</b></div>
+    <div class="panel-item"><span>🪓 Axe</span><b id="bag-axe">No</b></div>
+    <div class="panel-item"><span>🔥 Campfires</span><b id="bag-fires">0</b></div>
+  </div>
 
-  <script src="game.js" defer></script>
-</body>
+  <!-- D-pad -->
+  <div id="dpad">
+    <button class="dpad-btn" id="btn-up" data-dir="up">▲</button>
+    <button class="dpad-btn" id="btn-left" data-dir="left">◀</button>
+    <button class="dpad-btn" id="btn-stop">STOP</button>
+    <button class="dpad-btn" id="btn-right" data-dir="right">▶</button>
+    <button class="dpad-btn" id="btn-down" data-dir="down">▼</button>
+  </div>
 
- <script src="game.js" defer></script>
+  <div id="version-label">beta.03</div>
+
+  <button id="btn-chop" onclick="interact()">E<br>CHOP</button>
+
+  <script src="game.js"></script>
 </body>
 </html>
-
-  
