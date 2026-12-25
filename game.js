@@ -27,7 +27,7 @@ let touchDirs = {
 let lastFacing = "down";
 
 function preload() {
-    this.load.image("playerRaw", "Polish_20261225_134029906.png");
+    this.load.image("playerRaw", "Polish_20261225_134029906.jpg");
 }
 
 function create() {
