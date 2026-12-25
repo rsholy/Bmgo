@@ -14,193 +14,302 @@ const config = {
 
 const game = new Phaser.Game(config);
 
-let player, cursors, keys, trees;
+let player, cursors, keys, trees, campfires;
 let wood = 0;
-let woodText, messageText;
+let hp = 100;
+let day = 1;
+let hasAxe = false;
+let woodText, messageText, nightOverlay, cycleTimerText;
+let lastFacing = "down";
+let spriteReady = false;
+let cycleElapsedMs = 0;
+let hpDrainAccumulatorMs = 0;
 
-let touchDirs = {
+const CYCLE_DURATION_MS = 5 * 60 * 1000; // 5 minutes
+const NIGHT_START_RATIO = 0.7; // Last 1.5 min is night; first 3.5 min is day
+
+const touchDirs = {
     up: false,
     down: false,
     left: false,
     right: false
 };
-let lastFacing = "down";
+
+function setStatusMessage(text) {
+    if (messageText && messageText.active) messageText.setText(text);
+    const el = document.getElementById("message");
+    if (el) el.textContent = text;
+}
+
+function syncHud() {
+    if (woodText && woodText.active) {
+        woodText.setText(`Wood: ${wood} | HP: ${hp} | Day ${day}`);
+    }
+    const woodEl = document.getElementById("wood");
+    if (woodEl) woodEl.textContent = String(wood);
+
+    const hud = document.getElementById("hud");
+    if (hud) {
+        const hpNode = hud.querySelector("span:nth-child(2) b");
+        if (hpNode) hpNode.textContent = String(hp);
+        const locNode = hud.querySelector("span:nth-child(3)");
+        if (locNode) {
+            const isNight = (cycleElapsedMs % CYCLE_DURATION_MS) / CYCLE_DURATION_MS >= NIGHT_START_RATIO;
+            locNode.textContent = isNight ? `🌙 Night ${day}` : `☀️ Day ${day}`;
+        }
+    }
+}
 
 function preload() {
     this.load.image("playerRaw", "Polish_20261225_134029906.jpg");
 }
 
+function createTreeTexture(scene) {
+    if (scene.textures.exists("treeTex")) return;
+    const c = document.createElement("canvas");
+    c.width = 32;
+    c.height = 40;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+
+    // Trunk
+    ctx.fillStyle = "#6e4324";
+    ctx.fillRect(12, 24, 8, 14);
+    ctx.fillStyle = "#4d2d16";
+    ctx.fillRect(17, 24, 3, 14);
+
+    // Canopy layers
+    ctx.fillStyle = "#145326";
+    ctx.fillRect(4, 12, 24, 14);
+    ctx.fillRect(8, 6, 16, 8);
+
+    ctx.fillStyle = "#227a38";
+    ctx.fillRect(6, 10, 18, 11);
+    ctx.fillRect(10, 4, 12, 7);
+
+    ctx.fillStyle = "#3ca34e";
+    ctx.fillRect(9, 7, 7, 5);
+
+    scene.textures.addCanvas("treeTex", c);
+}
+
 function create() {
     const scene = this;
+    const worldW = 1280;
+    const worldH = 960;
 
-    // 3x4 spritesheet slicer
-    const rawImg = scene.textures.get("playerRaw").getSourceImage();
-    const frameW = Math.floor(rawImg.width / 3);
-    const frameH = Math.floor(rawImg.height / 4);
+    createTreeTexture(scene);
 
-    const sheetCanvas = document.createElement("canvas");
-    sheetCanvas.width = frameW * 3;
-    sheetCanvas.height = frameH * 4;
-    const sctx = sheetCanvas.getContext("2d");
-
-    if (sctx) {
-        sctx.imageSmoothingEnabled = false;
-        sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
-
-        // Remove white/near-white background pixels
-        try {
-            const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
-            const data = imgData.data;
-            const threshold = 240;
-
-            for (let i = 0; i < data.length; i += 4) {
-                const r = data[i];
-                const g = data[i + 1];
-                const b = data[i + 2];
-                if (r >= threshold && g >= threshold && b >= threshold) {
-                    data[i + 3] = 0;
-                }
-            }
-            sctx.putImageData(imgData, 0, 0);
-        } catch (err) {
-            console.warn("Could not strip white background:", err);
-        }
-    }
-
-    if (scene.textures.exists("playerSheet")) {
-        scene.textures.remove("playerSheet");
-    }
-    scene.textures.addSpriteSheet("playerSheet", sheetCanvas, {
-        frameWidth: frameW,
-        frameHeight: frameH
-    });
-
-    // Island ground
+    // Island ground & ocean
     for (let y = 0; y < 30; y++) {
         for (let x = 0; x < 40; x++) {
-            const edge =
-                x < 3 || y < 3 || x > 36 || y > 26;
-
-            scene.add.rectangle(
-                x * 32 + 16,
-                y * 32 + 16,
-                32, 32,
-                edge ? 0xe5cf8a : 0x368c47
-            );
-        }
-    }
-
-    // Water around island
-    for (let y = 0; y < 30; y++) {
-        for (let x = 0; x < 40; x++) {
-            if (x < 3 || y < 3 || x > 36 || y > 26) {
-                scene.add.rectangle(
-                    x * 32 + 16,
-                    y * 32 + 16,
-                    32, 32, 0x287eae
-                ).setDepth(-1);
-            }
+            const isWater = x < 3 || y < 3 || x > 36 || y > 26;
+            const isSand = !isWater && (x === 3 || y === 3 || x === 36 || y === 26);
+            const color = isWater ? 0x287eae : isSand ? 0xe5cf8a : 0x368c47;
+            scene.add.rectangle(x * 32 + 16, y * 32 + 16, 32, 32, color);
         }
     }
 
     // Trees
     trees = scene.physics.add.staticGroup();
+    const spawnX = 640;
+    const spawnY = 480;
 
     for (let i = 0; i < 55; i++) {
         const x = Phaser.Math.Between(140, 1120);
         const y = Phaser.Math.Between(140, 720);
+        if (Phaser.Math.Distance.Between(x, y, spawnX, spawnY) < 68) continue;
 
-        const tree = scene.add.rectangle(
-            x, y, 25, 30, 0x17652c
-        );
-
+        const tree = scene.add.image(x, y, "treeTex");
         scene.physics.add.existing(tree, true);
+        tree.body.setSize(18, 16);
+        tree.body.setOffset(7, 22);
         trees.add(tree);
     }
 
-    // Player
-    player = scene.physics.add.sprite(640, 480, "playerSheet", 1);
-    player.setCollideWorldBounds(true);
-    player.body.setSize(Math.floor(frameW * 0.6), Math.floor(frameH * 0.5));
-    player.body.setOffset(Math.floor(frameW * 0.2), Math.floor(frameH * 0.45));
+    campfires = scene.add.group();
 
+    // Player spritesheet slicer
+    let frameW = 18;
+    let frameH = 25;
+    spriteReady = false;
+
+    if (scene.textures.exists("playerRaw")) {
+        const rawImg = scene.textures.get("playerRaw").getSourceImage();
+        if (rawImg && rawImg.width >= 3 && rawImg.height >= 4) {
+            frameW = Math.max(1, Math.floor(rawImg.width / 3));
+            frameH = Math.max(1, Math.floor(rawImg.height / 4));
+
+            const sheetCanvas = document.createElement("canvas");
+            sheetCanvas.width = frameW * 3;
+            sheetCanvas.height = frameH * 4;
+            const sctx = sheetCanvas.getContext("2d");
+
+            if (sctx) {
+                sctx.imageSmoothingEnabled = false;
+                sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
+
+                try {
+                    const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+                    const data = imgData.data;
+                    const threshold = 240;
+                    for (let i = 0; i < data.length; i += 4) {
+                        if (data[i] >= threshold && data[i + 1] >= threshold && data[i + 2] >= threshold) {
+                            data[i + 3] = 0;
+                        }
+                    }
+                    sctx.putImageData(imgData, 0, 0);
+                } catch (err) {
+                    console.warn("Could not strip white background:", err);
+                }
+
+                if (scene.textures.exists("playerSheet")) {
+                    scene.textures.remove("playerSheet");
+                }
+                scene.textures.addSpriteSheet("playerSheet", sheetCanvas, {
+                    frameWidth: frameW,
+                    frameHeight: frameH
+                });
+
+                player = scene.physics.add.sprite(spawnX, spawnY, "playerSheet", 1);
+                player.body.setSize(Math.max(8, Math.floor(frameW * 0.6)), Math.max(8, Math.floor(frameH * 0.5)));
+                player.body.setOffset(Math.floor(frameW * 0.2), Math.floor(frameH * 0.45));
+
+                const anims = [
+                    { key: "walk-down", frames: [0, 1, 2, 1] },
+                    { key: "walk-left", frames: [3, 4, 5, 4] },
+                    { key: "walk-right", frames: [6, 7, 8, 7] },
+                    { key: "walk-up", frames: [9, 10, 11, 10] }
+                ];
+
+                anims.forEach((a) => {
+                    if (!scene.anims.exists(a.key)) {
+                        scene.anims.create({
+                            key: a.key,
+                            frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
+                            frameRate: 8,
+                            repeat: -1
+                        });
+                    }
+                });
+
+                spriteReady = true;
+            }
+        }
+    }
+
+    if (!player) {
+        player = scene.add.rectangle(spawnX, spawnY, 18, 25, 0xe6b58c);
+        scene.physics.add.existing(player);
+    }
+
+    player.setDepth(5);
+    player.body.setCollideWorldBounds(true);
     scene.physics.add.collider(player, trees);
 
-    const anims = [
-        { key: "walk-down",  frames: [0, 1, 2, 1] },
-        { key: "walk-left",  frames: [3, 4, 5, 4] },
-        { key: "walk-right", frames: [6, 7, 8, 7] },
-        { key: "walk-up",    frames: [9, 10, 11, 10] }
-    ];
-
-    anims.forEach(a => {
-        if (!scene.anims.exists(a.key)) {
-            scene.anims.create({
-                key: a.key,
-                frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
-                frameRate: 8,
-                repeat: -1
-            });
-        }
-    });
-
-    // World and camera
-    scene.physics.world.setBounds(0, 0, 1280, 960);
-
-    scene.cameras.main.setBounds(0, 0, 1280, 960);
+    scene.physics.world.setBounds(0, 0, worldW, worldH);
+    scene.cameras.main.setBounds(0, 0, worldW, worldH);
     scene.cameras.main.startFollow(player, true, 0.08, 0.08);
 
-    // Keyboard
     cursors = scene.input.keyboard.createCursorKeys();
     keys = scene.input.keyboard.addKeys("W,A,S,D,E");
 
-    // Game HUD
-    woodText = scene.add.text(12, 12, "Wood: 0", {
-        fontSize: "16px",
-        color: "#ffffff",
-        backgroundColor: "#263b38",
-        padding: 8
-    }).setScrollFactor(0).setDepth(10);
+    // Night lighting overlay
+    nightOverlay = scene.add
+        .rectangle(240, 160, 480, 320, 0x0b1628, 0)
+        .setScrollFactor(0)
+        .setDepth(9);
 
-    messageText = scene.add.text(
-        12, 52, "Welcome to the island!", {
+    woodText = scene.add
+        .text(12, 12, "", {
+            fontSize: "14px",
+            color: "#ffffff",
+            backgroundColor: "#263b38",
+            padding: { x: 8, y: 5 }
+        })
+        .setScrollFactor(0)
+        .setDepth(10);
+
+    cycleTimerText = scene.add
+        .text(365, 12, "5:00", {
+            fontSize: "14px",
+            color: "#f5d879",
+            backgroundColor: "#263b38",
+            padding: { x: 8, y: 5 }
+        })
+        .setScrollFactor(0)
+        .setDepth(10);
+
+    messageText = scene.add
+        .text(12, 46, "You woke up on a mysterious island.", {
             fontSize: "12px",
             color: "#ffffff",
             backgroundColor: "#263b38",
-            padding: 5
-        }
-    ).setScrollFactor(0).setDepth(10);
+            padding: { x: 6, y: 4 }
+        })
+        .setScrollFactor(0)
+        .setDepth(10);
 
-    // Interaction
-    scene.input.keyboard.on("keydown-E", () => {
-        interact(scene);
-    });
+    syncHud();
 
-    // Mobile controls
-    document.querySelectorAll("[data-dir]").forEach(button => {
+    scene.input.keyboard.on("keydown-E", () => interact(scene));
+    scene.input.keyboard.on("keydown-SPACE", () => interact(scene));
+
+    document.querySelectorAll("[data-dir]").forEach((button) => {
         const dir = button.dataset.dir;
-
-        button.addEventListener("pointerdown", e => {
-            e.preventDefault();
-            touchDirs[dir] = true;
-        });
-
-        const release = () => {
-            touchDirs[dir] = false;
-        };
-
+        if (!Object.prototype.hasOwnProperty.call(touchDirs, dir)) return;
+        button.addEventListener("pointerdown", (e) => { e.preventDefault(); touchDirs[dir] = true; });
+        const release = () => { touchDirs[dir] = false; };
         button.addEventListener("pointerup", release);
         button.addEventListener("pointerleave", release);
         button.addEventListener("pointercancel", release);
     });
 }
 
-function update() {
+function update(_, delta) {
     if (!player || !player.body) return;
 
+    // 5-minute day/night cycle
+    const prevCycle = Math.floor(cycleElapsedMs / CYCLE_DURATION_MS);
+    cycleElapsedMs += delta;
+    const nextCycle = Math.floor(cycleElapsedMs / CYCLE_DURATION_MS);
+    if (nextCycle > prevCycle) {
+        day += 1;
+        setStatusMessage(`Day ${day} begins!`);
+    }
+
+    const cyclePos = (cycleElapsedMs % CYCLE_DURATION_MS) / CYCLE_DURATION_MS;
+    const isNight = cyclePos >= NIGHT_START_RATIO;
+    const targetAlpha = isNight ? 0.55 : 0;
+    if (nightOverlay) {
+        nightOverlay.alpha = Phaser.Math.Linear(nightOverlay.alpha, targetAlpha, 0.02);
+    }
+
+    const remainingSec = Math.max(0, Math.ceil((CYCLE_DURATION_MS - (cycleElapsedMs % CYCLE_DURATION_MS)) / 1000));
+    const mins = Math.floor(remainingSec / 60);
+    const secs = String(remainingSec % 60).padStart(2, "0");
+    if (cycleTimerText) cycleTimerText.setText(`${mins}:${secs}`);
+
+    // Night warmth / HP drain
+    hpDrainAccumulatorMs += delta;
+    if (hpDrainAccumulatorMs >= 4000) {
+        hpDrainAccumulatorMs = 0;
+        const nearFire = campfires.getChildren().some(
+            (f) => f.active && Phaser.Math.Distance.Between(player.x, player.y, f.x, f.y) < 95
+        );
+        if (isNight && !nearFire && hp > 0) {
+            hp = Math.max(0, hp - 5);
+            setStatusMessage("It's cold at night! Build a campfire (3 Wood).");
+        } else if (nearFire && hp < 100) {
+            hp = Math.min(100, hp + 3);
+        }
+    }
+
+    syncHud();
+
+    // Movement
     const speed = 150;
     const body = player.body;
-
     let vx = 0;
     let vy = 0;
 
@@ -212,45 +321,68 @@ function update() {
     if (vx !== 0 || vy !== 0) {
         const len = Math.hypot(vx, vy);
         body.setVelocity((vx / len) * speed, (vy / len) * speed);
-
-        if (Math.abs(vx) > Math.abs(vy)) {
-            lastFacing = vx < 0 ? "left" : "right";
-        } else {
-            lastFacing = vy < 0 ? "up" : "down";
-        }
-        player.anims.play("walk-" + lastFacing, true);
+        lastFacing = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? "left" : "right") : (vy < 0 ? "up" : "down");
+        if (spriteReady && player.anims) player.anims.play("walk-" + lastFacing, true);
     } else {
         body.setVelocity(0, 0);
-        player.anims.stop();
-        const idleFrame = { down: 1, left: 4, right: 7, up: 10 }[lastFacing];
-        player.setFrame(idleFrame);
+        if (spriteReady && player.anims) {
+            player.anims.stop();
+            player.setFrame({ down: 1, left: 4, right: 7, up: 10 }[lastFacing]);
+        }
     }
 }
 
-function interact(scene) {
+function interact() {
+    if (!player || !trees) return;
+
     let closest = null;
-    let distance = 50;
+    let closestDist = 56;
 
-    trees.children.iterate(tree => {
-        if (!tree.active) return;
-
-        const d = Phaser.Math.Distance.Between(
-            player.x, player.y,
-            tree.x, tree.y
-        );
-
-        if (d < distance) {
+    for (const tree of trees.getChildren()) {
+        if (!tree || !tree.active) continue;
+        const d = Phaser.Math.Distance.Between(player.x, player.y, tree.x, tree.y);
+        if (d < closestDist) {
             closest = tree;
-            distance = d;
+            closestDist = d;
         }
-    });
+    }
 
     if (closest) {
-        wood++;
-        woodText.setText("Wood: " + wood);
-        messageText.setText("You collected wood!");
+        const gain = hasAxe ? 2 : 1;
+        wood += gain;
         closest.destroy();
+        syncHud();
+        setStatusMessage(`Collected +${gain} wood!`);
     } else {
-        messageText.setText("Nothing nearby!");
+        setStatusMessage("Nothing nearby to chop.");
+    }
+}
+
+// Crafting helpers (hooked to HTML buttons)
+function craftItem(item) {
+    const scene = game.scene.scenes[0];
+    if (!scene || !player) return;
+
+    if (item === "campfire") {
+        if (wood < 3) return setStatusMessage("Need 3 Wood for a Campfire.");
+        wood -= 3;
+        const fire = scene.add.rectangle(player.x, player.y + 18, 18, 18, 0xff7b29).setDepth(4);
+        campfires.add(fire);
+        syncHud();
+        setStatusMessage("Crafted a Campfire! Stay near it at night.");
+    } else if (item === "axe") {
+        if (hasAxe) return setStatusMessage("You already crafted an Axe.");
+        if (wood < 5) return setStatusMessage("Need 5 Wood for an Axe.");
+        wood -= 5;
+        hasAxe = true;
+        syncHud();
+        setStatusMessage("Crafted an Axe! Trees now drop 2 Wood.");
+    } else if (item === "bandage") {
+        if (wood < 4) return setStatusMessage("Need 4 Wood for a Bandage.");
+        if (hp >= 100) return setStatusMessage("HP is already full.");
+        wood -= 4;
+        hp = Math.min(100, hp + 25);
+        syncHud();
+        setStatusMessage("Used a Bandage (+25 HP).");
     }
 }
