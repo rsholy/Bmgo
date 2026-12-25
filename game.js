@@ -19,7 +19,10 @@ const config = {
 
 const game = new Phaser.Game(config);
 
+const SAVE_KEY = "island_lost_0_4_beta_save";
+
 // --- Core Game State ---
+let activeScene = null;
 let player, cursors, keys, trees, campfires, caveEntrances, caveNodes;
 let islandLayer, caveBg, caveDarkness, nightOverlay;
 let spriteReady = false;
@@ -44,15 +47,16 @@ let hasStonePick = false;
 let hp = 100;
 let day = 1;
 
-// Hotbar
+// Hotbar (5 slots: stores { id, icon, qty } or null)
 let activeSlot = 0;
-let hotbarItems = [null, null, null, null, null];
+let hotbarSlots = [null, null, null, null, null];
 
 // Day / Night cycle (5 minutes)
 const CYCLE_DURATION_MS = 5 * 60 * 1000;
 const NIGHT_START_RATIO = 0.7;
 let cycleElapsedMs = 0;
 let hpDrainAccumulatorMs = 0;
+let lastHudText = "";
 
 // World dimensions
 const TILE = 32;
@@ -68,6 +72,20 @@ let audioCtx = null;
 let audioMuted = false;
 let musicTimer = null;
 let musicStep = 0;
+let sfxTimers = [];
+
+function clearPendingSfx() {
+    while (sfxTimers.length) {
+        clearTimeout(sfxTimers.pop());
+    }
+}
+
+function scheduleTone(delayMs, freq, duration, type, gainVal) {
+    const id = setTimeout(() => {
+        if (!audioMuted) playTone(freq, duration, type, gainVal);
+    }, delayMs);
+    sfxTimers.push(id);
+}
 
 function unlockAudio() {
     if (!audioCtx) {
@@ -83,7 +101,7 @@ function unlockAudio() {
 }
 
 function playTone(freq, duration = 0.12, type = "square", gainVal = 0.04) {
-    if (audioMuted || !audioCtx) return;
+    if (audioMuted || !audioCtx || audioCtx.state !== "running") return;
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
     const g = audioCtx.createGain();
@@ -99,17 +117,18 @@ function playTone(freq, duration = 0.12, type = "square", gainVal = 0.04) {
 
 function playSfx(kind) {
     unlockAudio();
+    if (audioMuted) return;
     if (kind === "wood") {
         playTone(190, 0.07, "triangle", 0.09);
-        setTimeout(() => playTone(130, 0.08, "square", 0.05), 40);
+        scheduleTone(40, 130, 0.08, "square", 0.05);
     } else if (kind === "stone") {
         playTone(620, 0.06, "square", 0.06);
-        setTimeout(() => playTone(840, 0.07, "triangle", 0.05), 35);
+        scheduleTone(35, 840, 0.07, "triangle", 0.05);
     } else if (kind === "place") {
         playTone(150, 0.1, "sine", 0.1);
     } else if (kind === "eat") {
         playTone(440, 0.07, "triangle", 0.06);
-        setTimeout(() => playTone(660, 0.09, "triangle", 0.06), 65);
+        scheduleTone(65, 660, 0.09, "triangle", 0.06);
     }
 }
 
@@ -124,6 +143,45 @@ function startMusicLoop() {
         playTone(f, inCave ? 0.35 : 0.18, inCave ? "triangle" : "square", inCave ? 0.025 : 0.018);
         musicStep += 1;
     }, inCave ? 520 : 340);
+}
+
+// --- Persistence ---
+function saveGame() {
+    try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify({
+            wood, sticks, stone, coal, coconuts, campfireItems, torchCount,
+            hasWoodAxe, hasStoneAxe, hasWoodPick, hasStonePick,
+            hp, day, cycleElapsedMs, activeSlot,
+            hotbarIds: hotbarSlots.map((s) => (s ? s.id : null))
+        }));
+    } catch (e) {}
+}
+
+function loadGame() {
+    try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (!raw) return;
+        const d = JSON.parse(raw);
+        wood = Number(d.wood) || 0;
+        sticks = Number(d.sticks) || 0;
+        stone = Number(d.stone) || 0;
+        coal = Number(d.coal) || 0;
+        coconuts = Number(d.coconuts) || 0;
+        campfireItems = Number(d.campfireItems) || 0;
+        torchCount = Number(d.torchCount) || 0;
+        hasWoodAxe = Boolean(d.hasWoodAxe);
+        hasStoneAxe = Boolean(d.hasStoneAxe);
+        hasWoodPick = Boolean(d.hasWoodPick);
+        hasStonePick = Boolean(d.hasStonePick);
+        hp = Math.max(0, Math.min(100, Number(d.hp) || 100));
+        day = Math.max(1, Number(d.day) || 1);
+        cycleElapsedMs = Number(d.cycleElapsedMs) || 0;
+        activeSlot = Math.max(0, Math.min(4, Number(d.activeSlot) || 0));
+        if (Array.isArray(d.hotbarIds)) {
+            hotbarSlots = d.hotbarIds.slice(0, 5).map((id) => (id ? { id } : null));
+            while (hotbarSlots.length < 5) hotbarSlots.push(null);
+        }
+    } catch (e) {}
 }
 
 // --- Helpers ---
@@ -145,7 +203,7 @@ function stopAllMovement() {
     if (player && player.body) player.body.setVelocity(0, 0);
 }
 
-// Fixed Crouch (uses alpha + slight display size adjust without setScale ballooning)
+// Fixed Crouch: keeps body hitbox stable and avoids setScale ballooning
 function toggleCrouchStop() {
     stopAllMovement();
     isCrouching = !isCrouching;
@@ -154,39 +212,67 @@ function toggleCrouchStop() {
         btn.classList.toggle("crouching", isCrouching);
         btn.textContent = isCrouching ? "CROUCH" : "STOP";
     }
-    if (player && player.setDisplaySize) {
-        player.setDisplaySize(isCrouching ? 26 : 28, isCrouching ? 30 : 36);
-        player.setAlpha(isCrouching ? 0.85 : 1);
+    if (player) {
+        player.setAlpha(isCrouching ? 0.78 : 1);
+        if (spriteReady && player.setDisplaySize) {
+            player.setDisplaySize(28, isCrouching ? 31 : 36);
+        }
     }
     setStatusMessage(isCrouching ? "Stopped (Crouching)." : "Standing.");
 }
 
-function syncHotbar() {
-    const pool = [];
-    if (hasStoneAxe) pool.push({ id: "stone_axe", icon: "🪓", qty: "II" });
-    else if (hasWoodAxe) pool.push({ id: "wood_axe", icon: "🪓", qty: "I" });
+function getItemMeta(id) {
+    switch (id) {
+        case "stone_axe": return hasStoneAxe ? { icon: "🪓", qty: "II" } : null;
+        case "wood_axe": return hasWoodAxe ? { icon: "🪓", qty: "I" } : null;
+        case "stone_pick": return hasStonePick ? { icon: "⛏️", qty: "II" } : null;
+        case "wood_pick": return hasWoodPick ? { icon: "⛏️", qty: "I" } : null;
+        case "torch": return torchCount > 0 ? { icon: "🔦", qty: String(torchCount) } : null;
+        case "campfire": return campfireItems > 0 ? { icon: "🔥", qty: String(campfireItems) } : null;
+        case "coconut": return coconuts > 0 ? { icon: "🥥", qty: String(coconuts) } : null;
+        case "wood": return wood > 0 ? { icon: "🪵", qty: String(wood) } : null;
+        case "stone": return stone > 0 ? { icon: "🪨", qty: String(stone) } : null;
+        case "coal": return coal > 0 ? { icon: "⚫", qty: String(coal) } : null;
+        default: return null;
+    }
+}
 
-    if (hasStonePick) pool.push({ id: "stone_pick", icon: "⛏️", qty: "II" });
-    else if (hasWoodPick) pool.push({ id: "wood_pick", icon: "⛏️", qty: "I" });
+function autoFillEmptyHotbar(id) {
+    if (hotbarSlots.some((s) => s && s.id === id)) return;
+    const emptyIdx = hotbarSlots.findIndex((s) => s === null);
+    if (emptyIdx !== -1) hotbarSlots[emptyIdx] = { id };
+}
 
-    if (torchCount > 0) pool.push({ id: "torch", icon: "🔦", qty: String(torchCount) });
-    if (campfireItems > 0) pool.push({ id: "campfire", icon: "🔥", qty: String(campfireItems) });
-    if (coconuts > 0) pool.push({ id: "coconut", icon: "🥥", qty: String(coconuts) });
-
+function assignHotbarSlot(slotIndex, id) {
+    if (slotIndex < 0 || slotIndex > 4) return;
     for (let i = 0; i < 5; i++) {
-        hotbarItems[i] = pool[i] || null;
+        if (i !== slotIndex && hotbarSlots[i] && hotbarSlots[i].id === id) {
+            hotbarSlots[i] = null;
+        }
+    }
+    hotbarSlots[slotIndex] = id ? { id } : null;
+    activeSlot = slotIndex;
+    syncHotbar();
+    saveGame();
+}
+
+function syncHotbar() {
+    for (let i = 0; i < 5; i++) {
         const slotEl = document.querySelector(`.hot-slot[data-slot="${i}"]`);
         if (!slotEl) continue;
         slotEl.classList.toggle("active", i === activeSlot);
-        if (hotbarItems[i]) {
-            slotEl.innerHTML = `${hotbarItems[i].icon}<span class="qty">${hotbarItems[i].qty}</span>`;
+        const entry = hotbarSlots[i];
+        const meta = entry ? getItemMeta(entry.id) : null;
+        if (meta) {
+            slotEl.innerHTML = `${meta.icon}<span class="qty">${meta.qty}</span>`;
         } else {
+            if (entry) hotbarSlots[i] = null;
             slotEl.innerHTML = "";
         }
     }
 }
 
-function syncHud() {
+function syncHud(forceMenus = false) {
     const remainingSec = Math.max(
         0,
         Math.ceil((CYCLE_DURATION_MS - (cycleElapsedMs % CYCLE_DURATION_MS)) / 1000)
@@ -195,41 +281,59 @@ function syncHud() {
     const secs = String(remainingSec % 60).padStart(2, "0");
     const isNight =
         (cycleElapsedMs % CYCLE_DURATION_MS) / CYCLE_DURATION_MS >= NIGHT_START_RATIO;
+    const place = inCave ? "⛏️ Cave" : isNight ? "🌙 Night" : "☀️ Day";
+    const timeText = `${place} ${day} · ${mins}:${secs}`;
 
     const hudWood = document.getElementById("hud-wood");
     const hudHp = document.getElementById("hud-hp");
     const hudTime = document.getElementById("hud-time");
     if (hudWood) hudWood.textContent = String(wood);
     if (hudHp) hudHp.textContent = String(hp);
-    if (hudTime) {
-        const place = inCave ? "⛏️ Cave" : isNight ? "🌙 Night" : "☀️ Day";
-        hudTime.textContent = `${place} ${day} · ${mins}:${secs}`;
-    }
+    if (hudTime && hudTime.textContent !== timeText) hudTime.textContent = timeText;
 
-    syncHotbar();
-    renderBackpack();
-    renderCrafting();
+    const stateKey = `${wood}|${sticks}|${stone}|${coal}|${coconuts}|${campfireItems}|${torchCount}|${hasWoodAxe}|${hasStoneAxe}|${hasWoodPick}|${hasStonePick}|${hp}|${activeSlot}`;
+    if (forceMenus || stateKey !== lastHudText) {
+        lastHudText = stateKey;
+        syncHotbar();
+        if (document.getElementById("bag-panel")?.classList.contains("open")) renderBackpack();
+        if (document.getElementById("craft-panel")?.classList.contains("open")) renderCrafting();
+    }
 }
 
 function renderBackpack() {
     const bagList = document.getElementById("bag-list");
     if (!bagList) return;
-    const rows = [];
-    if (wood > 0) rows.push(`<div class="panel-item"><span>🪵 Wood</span><b>${wood}</b></div>`);
-    if (sticks > 0) rows.push(`<div class="panel-item"><span>🥢 Stick</span><b>${sticks}</b></div>`);
-    if (stone > 0) rows.push(`<div class="panel-item"><span>🪨 Stone</span><b>${stone}</b></div>`);
-    if (coal > 0) rows.push(`<div class="panel-item"><span>⚫ Coal</span><b>${coal}</b></div>`);
-    if (coconuts > 0) rows.push(`<div class="panel-item"><span>🥥 Coconut</span><b>${coconuts}</b></div>`);
-    if (torchCount > 0) rows.push(`<div class="panel-item"><span>🔦 Torch</span><b>${torchCount}</b></div>`);
-    if (campfireItems > 0) rows.push(`<div class="panel-item"><span>🔥 Campfire</span><b>${campfireItems}</b></div>`);
-    if (hasStoneAxe) rows.push(`<div class="panel-item"><span>🪓 Stone Axe</span><b>Owned</b></div>`);
-    else if (hasWoodAxe) rows.push(`<div class="panel-item"><span>🪓 Wood Axe</span><b>Owned</b></div>`);
-    if (hasStonePick) rows.push(`<div class="panel-item"><span>⛏️ Stone Pick</span><b>Owned</b></div>`);
-    else if (hasWoodPick) rows.push(`<div class="panel-item"><span>⛏️ Wood Pick</span><b>Owned</b></div>`);
+    const items = [];
+    if (wood > 0) items.push({ id: "wood", label: "🪵 Wood", val: String(wood) });
+    if (sticks > 0) items.push({ id: "sticks", label: "🥢 Stick", val: String(sticks) });
+    if (stone > 0) items.push({ id: "stone", label: "🪨 Stone", val: String(stone) });
+    if (coal > 0) items.push({ id: "coal", label: "⚫ Coal", val: String(coal) });
+    if (coconuts > 0) items.push({ id: "coconut", label: "🥥 Coconut", val: String(coconuts) });
+    if (torchCount > 0) items.push({ id: "torch", label: "🔦 Torch", val: String(torchCount) });
+    if (campfireItems > 0) items.push({ id: "campfire", label: "🔥 Campfire", val: String(campfireItems) });
+    if (hasStoneAxe) items.push({ id: "stone_axe", label: "🪓 Stone Axe", val: "Owned" });
+    else if (hasWoodAxe) items.push({ id: "wood_axe", label: "🪓 Wood Axe", val: "Owned" });
+    if (hasStonePick) items.push({ id: "stone_pick", label: "⛏️ Stone Pick", val: "Owned" });
+    else if (hasWoodPick) items.push({ id: "wood_pick", label: "⛏️ Wood Pick", val: "Owned" });
 
-    bagList.innerHTML = rows.length
-        ? rows.join("")
-        : `<div class="panel-item"><span>Backpack is empty</span></div>`;
+    if (!items.length) {
+        bagList.innerHTML = `<div class="panel-item"><span>Backpack is empty</span></div>`;
+        return;
+    }
+
+    bagList.innerHTML = items.map((it) => {
+        const canPin = it.id !== "sticks";
+        const btn = canPin
+            ? `<button class="craft-btn" onclick="pinToActiveSlot('${it.id}')">Slot ${activeSlot + 1}</button>`
+            : "";
+        return `<div class="panel-item"><span>${it.label} <b>${it.val}</b></span>${btn}</div>`;
+    }).join("");
+}
+
+function pinToActiveSlot(id) {
+    assignHotbarSlot(activeSlot, id);
+    setStatusMessage(`Put ${id.replace("_", " ")} in slot ${activeSlot + 1}.`);
+    renderBackpack();
 }
 
 function renderCrafting() {
@@ -269,11 +373,11 @@ function renderCrafting() {
 
 // --- Preload & Procedural Textures ---
 function preload() {
+    this.load.on("loaderror", () => {});
     this.load.image("playerRaw", "Polish_20261225_134029906.jpg");
 }
 
 function makeTextures(scene) {
-    // Grass tree
     if (!scene.textures.exists("treeTex")) {
         const c = document.createElement("canvas");
         c.width = 32; c.height = 40;
@@ -285,7 +389,6 @@ function makeTextures(scene) {
         ctx.fillStyle = "#3ca34e"; ctx.fillRect(9, 7, 7, 5);
         scene.textures.addCanvas("treeTex", c);
     }
-    // Coconut palm tree
     if (!scene.textures.exists("palmTex")) {
         const c = document.createElement("canvas");
         c.width = 32; c.height = 44;
@@ -297,12 +400,10 @@ function makeTextures(scene) {
         ctx.fillRect(8, 5, 16, 6);
         ctx.fillStyle = "#4cb859";
         ctx.fillRect(2, 13, 9, 4); ctx.fillRect(21, 13, 9, 4);
-        // Coconuts
         ctx.fillStyle = "#4a2e16";
         ctx.fillRect(11, 15, 4, 4); ctx.fillRect(17, 15, 4, 4);
         scene.textures.addCanvas("palmTex", c);
     }
-    // Tree stump
     if (!scene.textures.exists("stumpTex")) {
         const c = document.createElement("canvas");
         c.width = 32; c.height = 40;
@@ -316,6 +417,8 @@ function makeTextures(scene) {
 // --- Scene Create ---
 function create() {
     const scene = this;
+    activeScene = scene;
+    loadGame();
     makeTextures(scene);
 
     islandLayer = scene.add.group();
@@ -323,7 +426,6 @@ function create() {
     trees = scene.physics.add.staticGroup();
     campfires = scene.add.group();
 
-    // Build random uneven island shape
     const cx = MAP_W / 2;
     const cy = MAP_H / 2;
     const p1 = Math.random() * Math.PI * 2;
@@ -355,7 +457,6 @@ function create() {
     const spawnX = WORLD_W / 2;
     const spawnY = WORLD_H / 2;
 
-    // 1–2 random cave entrances on grass
     const caveCount = Math.random() < 0.5 ? 1 : 2;
     for (let i = 0; i < caveCount; i++) {
         const pick = grassTiles[Math.floor(Math.random() * grassTiles.length)];
@@ -372,7 +473,6 @@ function create() {
         caveEntrances.add(hole);
     }
 
-    // Spawn regular trees on grass
     for (let i = 0; i < 42; i++) {
         const pick = grassTiles[Math.floor(Math.random() * grassTiles.length)];
         if (!pick || Phaser.Math.Distance.Between(pick.x, pick.y, spawnX, spawnY) < 64) continue;
@@ -385,7 +485,6 @@ function create() {
         trees.add(tree);
     }
 
-    // Spawn coconut palm trees on sand
     for (let i = 0; i < 18; i++) {
         const pick = sandTiles[Math.floor(Math.random() * sandTiles.length)];
         if (!pick) continue;
@@ -398,21 +497,16 @@ function create() {
         trees.add(palm);
     }
 
-    // Cave background (hidden while outside)
     caveBg = scene.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x1b1e26)
         .setDepth(1)
         .setVisible(false);
 
-    // Player spritesheet slicer
-    let frameW = 24;
-    let frameH = 32;
     spriteReady = false;
-
     if (scene.textures.exists("playerRaw")) {
         const rawImg = scene.textures.get("playerRaw").getSourceImage();
-        if (rawImg && rawImg.width >= 3 && rawImg.height >= 4) {
-            frameW = Math.max(1, Math.floor(rawImg.width / 3));
-            frameH = Math.max(1, Math.floor(rawImg.height / 4));
+        if (rawImg && rawImg.complete && rawImg.width >= 3 && rawImg.height >= 4) {
+            const frameW = Math.max(1, Math.floor(rawImg.width / 3));
+            const frameH = Math.max(1, Math.floor(rawImg.height / 4));
             const sheetCanvas = document.createElement("canvas");
             sheetCanvas.width = frameW * 3;
             sheetCanvas.height = frameH * 4;
@@ -423,90 +517,4 @@ function create() {
                 try {
                     const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
                     const data = imgData.data;
-                    for (let i = 0; i < data.length; i += 4) {
-                        if (data[i] >= 240 && data[i + 1] >= 240 && data[i + 2] >= 240) {
-                            data[i + 3] = 0;
-                        }
-                    }
-                    sctx.putImageData(imgData, 0, 0);
-                } catch (e) {}
-                if (scene.textures.exists("playerSheet")) scene.textures.remove("playerSheet");
-                scene.textures.addSpriteSheet("playerSheet", sheetCanvas, {
-                    frameWidth: frameW,
-                    frameHeight: frameH
-                });
-                player = scene.physics.add.sprite(spawnX, spawnY, "playerSheet", 1);
-                player.setDisplaySize(28, 36);
-                player.body.setSize(Math.max(8, Math.floor(frameW * 0.55)), Math.max(8, Math.floor(frameH * 0.45)));
-                player.body.setOffset(Math.floor(frameW * 0.22), Math.floor(frameH * 0.5));
-                [
-                    { key: "walk-down", frames: [0, 1, 2, 1] },
-                    { key: "walk-left", frames: [3, 4, 5, 4] },
-                    { key: "walk-right", frames: [6, 7, 8, 7] },
-                    { key: "walk-up", frames: [9, 10, 11, 10] }
-                ].forEach((a) => {
-                    if (!scene.anims.exists(a.key)) {
-                        scene.anims.create({
-                            key: a.key,
-                            frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }),
-                            frameRate: 8,
-                            repeat: -1
-                        });
-                    }
-                });
-                spriteReady = true;
-            }
-        }
-    }
-    if (!player) {
-        player = scene.add.rectangle(spawnX, spawnY, 20, 28, 0xe6b58c);
-        scene.physics.add.existing(player);
-    }
-
-    player.setDepth(5);
-    player.body.setCollideWorldBounds(true);
-    scene.physics.add.collider(player, trees);
-    scene.physics.add.collider(player, caveEntrances);
-
-    scene.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
-    scene.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
-    scene.cameras.main.startFollow(player, true, 0.08, 0.08);
-
-    // Night lighting overlay
-    nightOverlay = scene.add
-        .rectangle(0, 0, scene.scale.width, scene.scale.height, 0x0b1628, 0)
-        .setOrigin(0, 0)
-        .setScrollFactor(0)
-        .setDepth(9);
-
-    // Cave darkness vignette overlay (toggled inside cave, brightened by Torch)
-    caveDarkness = scene.add.graphics().setScrollFactor(0).setDepth(8).setVisible(false);
-
-    scene.scale.on("resize", (gameSize) => {
-        if (nightOverlay && nightOverlay.active) {
-            nightOverlay.setSize(gameSize.width, gameSize.height);
-        }
-    });
-
-    cursors = scene.input.keyboard.createCursorKeys();
-    keys = scene.input.keyboard.addKeys("W,A,S,D,E,C");
-
-    scene.input.keyboard.on("keydown-E", () => interact());
-    scene.input.keyboard.on("keydown-SPACE", () => interact());
-    scene.input.keyboard.on("keydown-C", () => toggleCrouchStop());
-
-    // Mobile controls
-    document.querySelectorAll("[data-dir]").forEach((button) => {
-        const dir = button.dataset.dir;
-        button.addEventListener("pointerdown", (e) => {
-            e.preventDefault();
-            unlockAudio();
-            touchDirs[dir] = true;
-        });
-        const release = () => { touchDirs[dir] = false; };
-        button.addEventListener("pointerup", release);
-        button.addEventListener("pointerleave", release);
-        button.addEventListener("pointercancel", release);
-    });
-
-    document.getElementById("btn
+                    for (l
