@@ -27,6 +27,12 @@ let trees;
 let wood = 0;
 let woodText;
 let messageText;
+let touchDirs = {
+    up: false,
+    down: false,
+    left: false,
+    right: false
+};
 
 function create() {
     const scene = this;
@@ -114,22 +120,37 @@ function create() {
         interact(scene);
     });
 }
+document.querySelectorAll("[data-dir]").forEach(button => {
+    const dir = button.dataset.dir;
+
+    button.addEventListener("pointerdown", e => {
+        e.preventDefault();
+        touchDirs[dir] = true;
+    });
+
+    ["pointerup", "pointerleave", "pointercancel"].forEach(event => {
+        button.addEventListener(event, () => {
+            touchDirs[dir] = false;
+        });
+    });
+});
 
 function update() {
+    function update() {
     const speed = 150;
     const body = player.body;
 
     body.setVelocity(0);
 
-    if (cursors.left.isDown || keys.A.isDown) {
+    if (cursors.left.isDown || keys.A.isDown || touchDirs.left) {
         body.setVelocityX(-speed);
-    } else if (cursors.right.isDown || keys.D.isDown) {
+    } else if (cursors.right.isDown || keys.D.isDown || touchDirs.right) {
         body.setVelocityX(speed);
     }
 
-    if (cursors.up.isDown || keys.W.isDown) {
+    if (cursors.up.isDown || keys.W.isDown || touchDirs.up) {
         body.setVelocityY(-speed);
-    } else if (cursors.down.isDown || keys.S.isDown) {
+    } else if (cursors.down.isDown || keys.S.isDown || touchDirs.down) {
         body.setVelocityY(speed);
     }
 
