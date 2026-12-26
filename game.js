@@ -95,6 +95,7 @@ let player, cursors, keys, trees, rocks, campfires, caveEntrances, caveNodes;
 let islandLayer, caveBg, caveDarkness, nightOverlay;
 let spriteReady = false, lastFacing = "down", isCrouching = false;
 let treeStates = {};
+let campfireSpots = [];
 let toolIconData = {};
 let inCave = false, isLoadingCave = false;
 let lastCaveEntrance = { x: 640, y: 480 };
@@ -117,7 +118,7 @@ const touchDirs = { up: false, down: false, left: false, right: false };
 function resetStateForLoad() {
   wood = sticks = stone = coal = coconuts = campfireItems = torchCount = 0;
   hasWoodAxe = hasStoneAxe = hasWoodPick = hasStonePick = false;
-  hasWoodSword = hasStoneSword = false; treeStates = {};
+  hasWoodSword = hasStoneSword = false; treeStates = {}; campfireSpots = [];
   touchDirs.up = touchDirs.down = touchDirs.left = touchDirs.right = false;
   hp = 100; day = 1; activeSlot = 0; cycleElapsedMs = 0; hpDrainAccumulatorMs = 0;
   inCave = false; isLoadingCave = false; isCrouching = false; lastHudText = "";
@@ -177,7 +178,7 @@ function saveGame() {
     localStorage.setItem(worldSaveKey(currentWorldId), JSON.stringify({
       wood, sticks, stone, coal, coconuts, campfireItems, torchCount,
       hasWoodAxe, hasStoneAxe, hasWoodPick, hasStonePick, hasWoodSword, hasStoneSword,
-      treeStates, hp, day, cycleElapsedMs, activeSlot,
+      treeStates, campfireSpots, hp, day, cycleElapsedMs, activeSlot,
       hotbarIds: hotbarSlots.map((s) => (s ? s.id : null))
     }));
   } catch {}
@@ -195,7 +196,8 @@ function loadGame() {
     hasWoodPick = Boolean(d.hasWoodPick); hasStonePick = Boolean(d.hasStonePick);
     hasWoodSword = Boolean(d.hasWoodSword); hasStoneSword = Boolean(d.hasStoneSword);
     treeStates = d.treeStates && typeof d.treeStates === "object" ? d.treeStates : {};
-    hp = Math.max(0, Math.min(100, Number(d.hp) || 100));
+    campfireSpots = Array.isArray(d.campfireSpots) ? d.campfireSpots : [];
+    hp = Math.max(0, Math.min(100, Number(d.hp ?? 100)));
     day = Math.max(1, Number(d.day) || 1);
     cycleElapsedMs = Number(d.cycleElapsedMs) || 0;
     activeSlot = Math.max(0, Math.min(4, Number(d.activeSlot) || 0));
@@ -379,11 +381,15 @@ function makeTextures(scene){
   makeCanvasTex(scene,"coalNodeTex",30,28,c=>{c.fillStyle="#282d35";c.beginPath();c.moveTo(2,23);c.lineTo(5,8);c.lineTo(14,2);c.lineTo(27,8);c.lineTo(29,23);c.closePath();c.fill();c.fillStyle="#59616d";c.fillRect(8,8,7,3);});
 }
 function treeTexture(stage,variant){if(stage<=0)return "tree4Tex";if(stage===1)return "tree3Tex";if(stage===2)return "tree2Tex";return `tree${[0,1,6,7][variant%4]}Tex`;}
+function fitHitbox(o,w,h){
+  const b=o.body;b.offset.set(0,0);b.updateFromGameObject();b.setSize(w,h,false);
+  b.setOffset((o.displayWidth-w)/2,o.displayHeight*o.originY-h/2);
+}
 function applyTreeStage(t,stage){
   if(!t?.active)return;const key=t.getData("kind")==="palm"?"palmTex":treeTexture(stage,t.getData("variant")||0);
   t.setTexture(activeScene.textures.exists(key)?key:"treeTex");const sizes=[25,36,49,62];const size=sizes[Math.max(0,Math.min(3,stage))];
   t.setDisplaySize(size*0.72,size);t.setOrigin(0.5,0.88);t.setData("growthDays",stage);
-  if(t.body){t.body.enable=stage>=3;t.body.setSize(Math.max(10,size*0.3),12);t.body.setOffset((t.width-Math.max(10,size*0.3))/2,t.height-15);t.body.updateFromGameObject();}
+  if(t.body){t.body.enable=stage>=3;fitHitbox(t,Math.max(10,size*0.3),12);}
 }
 
 // --- Preload & Player ---
@@ -429,9 +435,9 @@ function buildPlayerSprite(scene, spawnX, spawnY) {
           { key: "walk-right", frames: [6, 7, 8, 7] },
           { key: "walk-up", frames: [9, 10, 11, 10] }
         ].forEach((a) => {
-          if (!scene.anims.exists(a.key)) {
-            scene.anims.create({ key: a.key, frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }), frameRate: 8, repeat: -1 });
-          }
+          // rebuild each world: old animations point at the removed sprite sheet
+          if (scene.anims.exists(a.key)) scene.anims.remove(a.key);
+          scene.anims.create({ key: a.key, frames: scene.anims.generateFrameNumbers("playerSheet", { frames: a.frames }), frameRate: 8, repeat: -1 });
         });
         spriteReady = true;
         return spr;
@@ -449,10 +455,12 @@ function create() {
   activeScene = scene;
   makeTextures(scene);
 
+  caveNodes = null;
   islandLayer = scene.add.group();
   caveEntrances = scene.physics.add.staticGroup();
   trees = scene.physics.add.staticGroup();
   campfires = scene.add.group();
+  campfireSpots.forEach((f) => campfires.add(scene.add.rectangle(f.x, f.y, 18, 18, 0xff7b29).setDepth(4)));
 
   const worldMeta = getWorlds().find((w) => w.id === currentWorldId);
   const seed = worldMeta ? worldMeta.seed : 1337;
@@ -493,7 +501,7 @@ function create() {
   for(let i=0;i<30;i++){
     const pick=grassTiles[Math.floor(rand()*grassTiles.length)];if(!pick||Phaser.Math.Distance.Between(pick.x,pick.y,spawnX,spawnY)<110)continue;
     const rock=scene.add.image(pick.x,pick.y,"rockTex").setOrigin(.5,.8).setDepth(3);rock.setData("hits",0);rock.setData("yield",rand()<.3?3:2);
-    scene.physics.add.existing(rock,true);rock.body.setSize(20,12);rock.body.setOffset(7,15);rock.body.updateFromGameObject();rocks.add(rock);
+    scene.physics.add.existing(rock,true);fitHitbox(rock,20,12);rocks.add(rock);
   }
   caveBg = scene.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x252832).setStrokeStyle(12,0x11141a).setDepth(1).setVisible(false);
   const caveDetails=scene.add.graphics().setDepth(2).setVisible(false);caveDetails.lineStyle(2,0x414956,.45);for(let i=0;i<100;i++)caveDetails.strokeCircle(70+(i*173)%(WORLD_W-140),70+(i*97)%(WORLD_H-140),3+(i%5));caveBg.setData("details",caveDetails);
@@ -517,7 +525,8 @@ function create() {
   });
 
   cursors = scene.input.keyboard.createCursorKeys();
-  keys = scene.input.keyboard.addKeys("W,A,S,D,E,C");
+  keys = scene.input.keyboard.addKeys("W,A,S,D,E,C", false);
+  scene.input.keyboard.clearCaptures();
   scene.input.keyboard.on("keydown-E", () => interact());
   scene.input.keyboard.on("keydown-SPACE", () => interact());
   scene.input.keyboard.on("keydown-C", () => toggleCrouchStop());
@@ -533,6 +542,9 @@ let domBound = false;
 function bindDomEvents() {
   if (domBound) return;
   domBound = true;
+  const autoSave = () => { if (document.body.classList.contains("in-game")) saveGame(); };
+  window.addEventListener("pagehide", autoSave);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) autoSave(); });
   document.getElementById("btn-create-world")?.addEventListener("click", createWorld);
   document.getElementById("btn-home")?.addEventListener("click", returnToHome);
   document.getElementById("btn-interact")?.addEventListener("pointerdown", (e) => { e.preventDefault(); interact(); });
@@ -579,6 +591,7 @@ function regrowStumps(){
 }
 function update(time, delta) {
   if (!player || !player.active || !player.body || !player.body.enable || isLoadingCave) return;
+  if (!document.body.classList.contains("in-game")) return;
   const prevCycle = Math.floor(cycleElapsedMs / CYCLE_DURATION_MS);
   cycleElapsedMs += delta;
   if (Math.floor(cycleElapsedMs / CYCLE_DURATION_MS) > prevCycle) { day += 1; regrowStumps(); }
@@ -631,6 +644,7 @@ function interact() {
   }
   if (equipped?.id === "campfire" && campfireItems > 0 && !inCave) {
     campfireItems -= 1;
+    campfireSpots.push({ x: player.x, y: player.y + 18 });
     campfires.add(scene.add.rectangle(player.x, player.y + 18, 18, 18, 0xff7b29).setDepth(4));
     playSfx("place"); setStatusMessage("Placed a Campfire!"); syncHud(true); saveGame(); return;
   }
@@ -694,6 +708,7 @@ function enterCaveWithLoader(scene) {
     islandLayer.setVisible(false); trees.setVisible(false); rocks?.setVisible(false); campfires.setVisible(false);
     trees.getChildren().forEach((t) => { if (t.body) t.body.enable = false; });
     caveEntrances.getChildren().forEach((h) => { h.setVisible(false); h.getData("label")?.setVisible(false); if (h.body) h.body.enable = false; });
+    rocks.getChildren().forEach((o) => { if (o.body) o.body.enable = false; });
     caveBg.setVisible(true); caveBg.getData("details")?.setVisible(true);
     const exitBtn = document.getElementById("btn-exit-cave");
     if (exitBtn) exitBtn.style.display = "inline-block";
@@ -724,6 +739,7 @@ function exitCave() {
   islandLayer.setVisible(true); trees.setVisible(true); rocks?.setVisible(true); campfires.setVisible(true);
   trees.getChildren().forEach((t) => { if (t.body) t.body.enable = (t.getData("growthDays") ?? 3) >= 3; });
   caveEntrances.getChildren().forEach((h) => { h.setVisible(true); h.getData("label")?.setVisible(true); if (h.body) h.body.enable = true; });
+  rocks.getChildren().forEach((o) => { if (o.body) o.body.enable = true; });
   const exitBtn = document.getElementById("btn-exit-cave");
   if (exitBtn) exitBtn.style.display = "none";
   player.setPosition(lastCaveEntrance.x, lastCaveEntrance.y); startMusicLoop();
