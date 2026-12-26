@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Lost Island — Beta 0.5</title>
+  <title>Lost Island — Beta 0.5.3</title>
   <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
   <style>
     :root {
-      --panel: rgba(9, 19, 30, 0.86);
+      --panel: rgba(9, 19, 30, 0.88);
       --border: rgba(255, 255, 255, 0.16);
       --accent: #f5d879;
       --green: #2b8a57;
@@ -17,17 +17,10 @@
       margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
       background: #07131e; color: #f4f7fb; font-family: system-ui, -apple-system, sans-serif;
     }
-
-    /* Dynamic First-Person Sky */
-    #sky-layer {
-      position: fixed; inset: 0; width: 100%; height: 100%;
-      z-index: 1; pointer-events: none; opacity: 0; transition: opacity 0.35s ease;
-    }
-    body.fp-mode #sky-layer { opacity: 1; }
+    #sky-layer, #hand-view { display: none !important; }
     #game-root { position: relative; z-index: 2; }
-    body.fp-mode #game-root canvas { mix-blend-mode: normal; }
 
-    /* Home / World Manager Screen */
+    /* Home / World Manager */
     #title-screen {
       position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 14px; padding: 20px;
@@ -41,7 +34,7 @@
     .world-panel {
       width: min(470px, 94vw); max-height: 62vh; overflow-y: auto;
       background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
-      padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
     }
     .world-create { display: flex; gap: 8px; }
     .world-create input {
@@ -50,7 +43,7 @@
     }
     .world-item {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08);
+      padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.06);
     }
     .world-actions { display: flex; gap: 6px; }
 
@@ -65,71 +58,58 @@
     #hud { position: fixed; inset: 0; z-index: 15; pointer-events: none; display: none; }
     body.in-game #hud { display: block; }
     .hud-bar {
-      position: absolute; top: 10px; left: 10px; right: 10px;
-      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+      position: absolute; top: 8px; left: 8px; right: 8px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px;
     }
-    .hud-group { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: auto; }
+    .hud-group { display: flex; flex-wrap: wrap; gap: 5px; pointer-events: auto; }
     .hud-pill {
       background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
-      padding: 6px 11px; font-size: 12px; font-weight: 800; backdrop-filter: blur(6px);
+      padding: 5px 10px; font-size: 12px; font-weight: 800;
     }
     #message {
-      position: absolute; top: 54px; left: 50%; transform: translateX(-50%);
+      position: absolute; top: 76px; left: 50%; transform: translateX(-50%);
       background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
-      padding: 5px 14px; font-size: 12px; white-space: nowrap;
+      padding: 5px 14px; font-size: 12px; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
     }
 
-    /* Held Item in Hand */
-    @keyframes handSwing {
-      0% { transform: translate(0, 0) rotate(0deg); }
-      45% { transform: translate(-24px, -18px) rotate(-36deg); }
-      100% { transform: translate(0, 0) rotate(0deg); }
-    }
-    #hand-view {
-      position: fixed; right: 13%; bottom: 84px; z-index: 14; pointer-events: none;
-      display: none; flex-direction: column; align-items: center; transform-origin: 75% 92%;
-    }
-    body.in-game #hand-view { display: flex; }
-    #hand-view.swing { animation: handSwing 0.22s ease-out; }
-    #hand-item { font-size: clamp(56px, 11vw, 98px); filter: drop-shadow(0 12px 18px rgba(0,0,0,0.65)); }
-    #hand-arm {
-      width: 58px; height: 78px; margin-top: -20px; border-radius: 20px 20px 0 0;
-      background: linear-gradient(180deg, #eab990 0%, #a86f49 100%); border: 2px solid rgba(0,0,0,0.28);
-    }
-
-    /* Touch Controls & Hotbar */
+    /* Controls (Zero Overlap) */
+    #dpad, #action-pad, #hotbar { touch-action: none; }
     #dpad {
-      position: fixed; left: 12px; bottom: 12px; z-index: 20; display: none;
-      grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px); gap: 4px;
+      position: fixed; left: 10px; bottom: 76px; z-index: 20; display: none;
+      grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 4px;
     }
     body.in-game #dpad { display: grid; }
     #dpad button { padding: 0; font-size: 17px; background: var(--panel); }
 
-    #hotbar {
-      position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 20;
-      display: none; gap: 6px; padding: 5px; border-radius: 14px; background: rgba(7,15,24,0.6); border: 1px solid var(--border);
+    #action-pad {
+      position: fixed; right: 10px; bottom: 76px; z-index: 20; display: none;
+      flex-direction: column; gap: 6px;
     }
-    body.in-game #hotbar { display: flex; }
-    .hot-slot {
-      width: 48px; height: 48px; border-radius: 10px; position: relative; cursor: pointer;
-      background: var(--panel); border: 2px solid rgba(255,255,255,0.16);
-      display: flex; align-items: center; justify-content: center; font-size: 24px;
-    }
-    .hot-slot.active { border-color: var(--accent); box-shadow: 0 0 12px rgba(245, 216, 121, 0.55); }
-    .hot-slot .qty {
-      position: absolute; right: 4px; bottom: 2px; font-size: 10px; font-weight: 900;
-      background: rgba(0,0,0,0.72); padding: 0 4px; border-radius: 4px;
-    }
-
-    #action-pad { position: fixed; right: 12px; bottom: 12px; z-index: 20; display: none; gap: 8px; }
     body.in-game #action-pad { display: flex; }
     #btn-stop.crouching { background: #b87c24; }
     #btn-exit-cave { display: none; background: #8f4b24; }
 
+    #hotbar {
+      position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 20;
+      display: none; gap: 6px; padding: 5px; border-radius: 14px;
+      background: rgba(7,15,24,0.72); border: 1px solid var(--border); max-width: calc(100vw - 16px);
+    }
+    body.in-game #hotbar { display: flex; }
+    .hot-slot {
+      width: 46px; height: 46px; border-radius: 10px; position: relative; cursor: pointer;
+      background: var(--panel); border: 2px solid rgba(255,255,255,0.16);
+      display: flex; align-items: center; justify-content: center; font-size: 22px;
+    }
+    .hot-slot.active { border-color: var(--accent); box-shadow: 0 0 12px rgba(245, 216, 121, 0.55); }
+    .hot-slot .qty {
+      position: absolute; right: 3px; bottom: 2px; font-size: 10px; font-weight: 900;
+      background: rgba(0,0,0,0.75); padding: 0 4px; border-radius: 4px;
+    }
+
     /* Craft & Bag Drawers */
     .side-panel {
-      position: fixed; top: 86px; right: 12px; width: min(300px, 92vw); max-height: 58vh;
-      overflow-y: auto; z-index: 30; display: none; flex-direction: column; gap: 8px;
+      position: fixed; top: 108px; right: 10px; bottom: 140px; width: min(300px, 92vw);
+      overflow-y: auto; z-index: 35; display: none; flex-direction: column; gap: 8px;
       background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 12px;
     }
     .side-panel.open { display: flex; }
@@ -144,16 +124,15 @@
   </style>
 </head>
 <body>
-  <canvas id="sky-layer"></canvas>
   <div id="game-root"></div>
 
   <section id="title-screen">
-    <div class="title-badge">Beta 0.5 · Survival Edition</div>
+    <div class="title-badge">Beta 0.5.3 · Top-Down Edition</div>
     <h1 class="title-logo">LOST ISLAND</h1>
     <div class="world-panel">
       <div class="world-create">
         <input id="new-world-name" type="text" maxlength="20" placeholder="Enter new world name..." />
-        <button id="btn-create-world">Create</button>
+        <button id="btn-create-world" type="button">Create</button>
       </div>
       <div id="world-list"></div>
     </div>
@@ -167,28 +146,23 @@
         <div class="hud-pill" id="hud-time">☀️ Day 1 · 5:00</div>
       </div>
       <div class="hud-group">
-        <button class="secondary" id="toggle-view">👁️ 1st Person</button>
-        <button class="secondary" id="toggle-craft">🔨 Craft</button>
-        <button class="secondary" id="toggle-bag">🎒 Bag</button>
-        <button class="secondary" id="toggle-audio">🔊</button>
-        <button class="secondary" id="btn-home">🏠 Worlds</button>
+        <button class="secondary" id="toggle-craft" type="button">🔨 Craft</button>
+        <button class="secondary" id="toggle-bag" type="button">🎒 Bag</button>
+        <button class="secondary" id="btn-textures" type="button">🖼️ Textures</button>
+        <button class="secondary" id="toggle-audio" type="button">🔊</button>
+        <button class="secondary" id="btn-home" type="button">🏠 Worlds</button>
       </div>
     </div>
     <div id="message">Select or create a world to begin.</div>
   </header>
 
-  <div id="hand-view">
-    <div id="hand-item">✋</div>
-    <div id="hand-arm"></div>
-  </div>
-
   <aside id="craft-panel" class="side-panel"><div id="craft-list"></div></aside>
   <aside id="bag-panel" class="side-panel"><div id="bag-list"></div></aside>
 
   <nav id="dpad" aria-label="Movement">
-    <div></div><button data-dir="up">▲</button><div></div>
-    <button data-dir="left">◀</button><button id="btn-stop">STOP</button><button data-dir="right">▶</button>
-    <div></div><button data-dir="down">▼</button><div></div>
+    <div></div><button data-dir="up" type="button">▲</button><div></div>
+    <button data-dir="left" type="button">◀</button><button id="btn-stop" type="button">STOP</button><button data-dir="right" type="button">▶</button>
+    <div></div><button data-dir="down" type="button">▼</button><div></div>
   </nav>
 
   <div id="hotbar">
@@ -200,13 +174,12 @@
   </div>
 
   <div id="action-pad">
-    <button id="btn-exit-cave">Exit Cave</button>
-    <button id="btn-interact">⚡ Act</button>
+    <button id="btn-exit-cave" type="button">Exit Cave</button>
+    <button id="btn-interact" type="button">⚡ Act</button>
   </div>
 
   <div id="cave-loader">Descending into the cave...</div>
-    <script src="game.js"></script>
-</body>
-  
+
+  <script src="game.js"></script>
 </body>
 </html>
