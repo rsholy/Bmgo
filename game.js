@@ -1,4 +1,4 @@
-// ISLAND: LOST — Beta 0.6 (game.js)
+// ISLAND: LOST — Beta 0.7 (game.js)
 const INDEX_KEY = "island_lost_0_5_3_worlds";
 let currentWorldId = null;
 
@@ -96,6 +96,9 @@ let islandLayer, caveBg, caveDarkness, nightOverlay;
 let spriteReady = false, lastFacing = "down", isCrouching = false;
 let treeStates = {};
 let campfireSpots = [];
+let hunger = 100, copper = 0, iron = 0, copperIngot = 0, ironIngot = 0, meat = 0, furnaceItems = 0, furnaceSpots = [];
+let furnaces, birds, caveFloor, caveCollider, torchGlow, lightKey = "", hungerMs = 0;
+const CAVE_W = 2816, CAVE_H = 2112;
 let toolIconData = {};
 let inCave = false, isLoadingCave = false;
 let lastCaveEntrance = { x: 640, y: 480 };
@@ -119,6 +122,7 @@ function resetStateForLoad() {
   wood = sticks = stone = coal = coconuts = campfireItems = torchCount = 0;
   hasWoodAxe = hasStoneAxe = hasWoodPick = hasStonePick = false;
   hasWoodSword = hasStoneSword = false; treeStates = {}; campfireSpots = [];
+  hunger = 100; copper = iron = copperIngot = ironIngot = meat = furnaceItems = hungerMs = 0; furnaceSpots = [];
   touchDirs.up = touchDirs.down = touchDirs.left = touchDirs.right = false;
   hp = 100; day = 1; activeSlot = 0; cycleElapsedMs = 0; hpDrainAccumulatorMs = 0;
   inCave = false; isLoadingCave = false; isCrouching = false; lastHudText = "";
@@ -178,7 +182,7 @@ function saveGame() {
     localStorage.setItem(worldSaveKey(currentWorldId), JSON.stringify({
       wood, sticks, stone, coal, coconuts, campfireItems, torchCount,
       hasWoodAxe, hasStoneAxe, hasWoodPick, hasStonePick, hasWoodSword, hasStoneSword,
-      treeStates, campfireSpots, hp, day, cycleElapsedMs, activeSlot,
+      treeStates, campfireSpots, furnaceSpots, hunger, copper, iron, copperIngot, ironIngot, meat, furnaceItems, hp, day, cycleElapsedMs, activeSlot,
       hotbarIds: hotbarSlots.map((s) => (s ? s.id : null))
     }));
   } catch {}
@@ -197,6 +201,9 @@ function loadGame() {
     hasWoodSword = Boolean(d.hasWoodSword); hasStoneSword = Boolean(d.hasStoneSword);
     treeStates = d.treeStates && typeof d.treeStates === "object" ? d.treeStates : {};
     campfireSpots = Array.isArray(d.campfireSpots) ? d.campfireSpots : [];
+    hunger = Number(d.hunger ?? 100); copper = Number(d.copper) || 0; iron = Number(d.iron) || 0;
+    copperIngot = Number(d.copperIngot) || 0; ironIngot = Number(d.ironIngot) || 0; meat = Number(d.meat) || 0;
+    furnaceItems = Number(d.furnaceItems) || 0; furnaceSpots = Array.isArray(d.furnaceSpots) ? d.furnaceSpots : [];
     hp = Math.max(0, Math.min(100, Number(d.hp ?? 100)));
     day = Math.max(1, Number(d.day) || 1);
     cycleElapsedMs = Number(d.cycleElapsedMs) || 0;
@@ -241,6 +248,8 @@ function getItemMeta(id) {
     case "wood_sword": return hasWoodSword ? { icon: "🗡️", qty: "I" } : null;
     case "stone_sword": return hasStoneSword ? { icon: "🗡️", qty: "II" } : null;
     case "wood_pick": return hasWoodPick ? { icon: "⛏️", qty: "I" } : null;
+    case "meat": return meat > 0 ? { icon: "🍗", qty: String(meat) } : null;
+    case "furnace": return furnaceItems > 0 ? { icon: "🧱", qty: String(furnaceItems) } : null;
     case "torch": return torchCount > 0 ? { icon: "🔦", qty: String(torchCount) } : null;
     case "campfire": return campfireItems > 0 ? { icon: "🔥", qty: String(campfireItems) } : null;
     case "coconut": return coconuts > 0 ? { icon: "🥥", qty: String(coconuts) } : null;
@@ -283,9 +292,13 @@ function syncHud(forceMenus = false) {
   const hudWood = document.getElementById("hud-wood"), hudHp = document.getElementById("hud-hp"), hudTime = document.getElementById("hud-time");
   if (hudWood) hudWood.textContent = String(wood);
   if (hudHp) hudHp.textContent = String(hp);
+  const hf = document.getElementById("hp-fill"), ff = document.getElementById("food-fill"), ft = document.getElementById("hud-food");
+  if (hf) hf.style.width = hp + "%";
+  if (ff) ff.style.width = hunger + "%";
+  if (ft) ft.textContent = String(hunger);
   if (hudTime && hudTime.textContent !== timeText) hudTime.textContent = timeText;
 
-  const stateKey = `${wood}|${sticks}|${stone}|${coal}|${coconuts}|${campfireItems}|${torchCount}|${hasWoodAxe}|${hasStoneAxe}|${hasWoodPick}|${hasStonePick}|${hasWoodSword}|${hasStoneSword}|${hp}|${activeSlot}`;
+  const stateKey = `${wood}|${sticks}|${stone}|${coal}|${coconuts}|${campfireItems}|${torchCount}|${hasWoodAxe}|${hasStoneAxe}|${hasWoodPick}|${hasStonePick}|${hasWoodSword}|${hasStoneSword}|${hp}|${activeSlot}|${meat}|${copper}|${iron}|${copperIngot}|${ironIngot}|${furnaceItems}|${nearFurnace()}`;
   if (forceMenus || stateKey !== lastHudText) {
     lastHudText = stateKey;
     syncHotbar();
@@ -305,6 +318,9 @@ function renderBackpack() {
   if (coconuts > 0) items.push({ id: "coconut", label: "🥥 Coconut", val: coconuts });
   if (torchCount > 0) items.push({ id: "torch", label: "🔦 Torch", val: torchCount });
   if (campfireItems > 0) items.push({ id: "campfire", label: "🔥 Campfire", val: campfireItems });
+  if (meat > 0) items.push({ id: "meat", label: "🍗 Meat", val: meat });
+  if (furnaceItems > 0) items.push({ id: "furnace", label: "🧱 Furnace", val: furnaceItems });
+  [["🟠 Copper", copper], ["🟤 Iron", iron], ["🟧 Copper Ingot", copperIngot], ["⬜ Iron Ingot", ironIngot]].forEach(([label, val]) => { if (val > 0) items.push({ id: "sticks", label, val }); });
   if (hasStoneAxe) items.push({ id: "stone_axe", label: "🪓 Stone Axe", val: "II" });
   else if (hasWoodAxe) items.push({ id: "wood_axe", label: "🪓 Wood Axe", val: "I" });
   if (hasStonePick) items.push({ id: "stone_pick", label: "⛏️ Stone Pick", val: "II" });
@@ -337,6 +353,10 @@ function renderCrafting() {
   if (!hasWoodSword && wood >= 4 && sticks >= 1) r.push(`<div class="panel-item"><span>🗡️ Wood Sword (4W 1St)</span><button type="button" class="craft-btn" onclick="craftItem('wood_sword')">Make</button></div>`);
   if (!hasStoneSword && wood >= 2 && stone >= 5 && sticks >= 1) r.push(`<div class="panel-item"><span>🗡️ Stone Sword (2W 5R 1St)</span><button type="button" class="craft-btn" onclick="craftItem('stone_sword')">Make</button></div>`);
   if (wood >= 4 && hp < 100) r.push(`<div class="panel-item"><span>🩹 Bandage (4W)</span><button type="button" class="craft-btn" onclick="craftItem('bandage')">Use</button></div>`);
+  const row = (label, id) => r.push(`<div class="panel-item"><span>${label}</span><button type="button" class="craft-btn" onclick="craftItem('${id}')">Make</button></div>`);
+  if (stone >= 8) row("🧱 Furnace (8R)", "furnace");
+  if (nearFurnace() && coal >= 1 && copper >= 2) row("🟧 Copper Ingot (2 Cu 1C)", "copper_ingot");
+  if (nearFurnace() && coal >= 1 && iron >= 2) row("⬜ Iron Ingot (2 Fe 1C)", "iron_ingot");
   craftList.innerHTML = r.length ? r.join("") : `<div class="panel-item"><span>Gather items to unlock recipes</span></div>`;
 }
 
@@ -357,12 +377,20 @@ function cropSheet(scene,sourceKey,key,r){
 }
 function makeTextures(scene){
   // The uploaded PNGs have transparent backgrounds; crop their individual sprites.
-  const grass=[{x:44,y:42,w:183,h:181},{x:269,y:42,w:182,h:181},{x:494,y:42,w:182,h:181}];
+  const grass=[45,270,495].map(x=>({x:x+5,y:48,w:170,h:170}));
   ["grassLowTex","grassMediumTex","grassHighTex"].forEach((k,i)=>cropSheet(scene,"grassSheet",k,grass[i]));
   const wood=[{x:59,y:27,w:143,h:143},{x:242,y:27,w:155,h:143},{x:437,y:27,w:144,h:143}];
   const stone=[{x:17,y:31,w:144,h:143},{x:201,y:31,w:156,h:143},{x:396,y:31,w:144,h:143}];
   ["woodSwordTex","woodAxeTex","woodPickTex"].forEach((k,i)=>cropSheet(scene,"woodToolsSheet",k,wood[i]));
   ["stoneSwordTex","stoneAxeTex","stonePickTex"].forEach((k,i)=>cropSheet(scene,"stoneToolsSheet",k,stone[i]));
+  [38,308,570,827].forEach((x,i)=>cropSheet(scene,"floorSheet",`floor${i}`,{x:x+18,y:36,w:172,h:178}));
+  const kinds=["stone","coal","copper","iron"];
+  [20,146,273,399].forEach((x,i)=>cropSheet(scene,"oreSheet",`ore_${kinds[i]}`,{x,y:8,w:101,h:103}));
+  [[57,41,294,253],[57,347,300,262],[63,657,285,272],[48,975,315,271]].forEach(([x,y,w,h],i)=>cropSheet(scene,"chunkSheet",`chunk_${kinds[i]}`,{x,y,w,h}));
+  ["#8b929b","#23272e","#c9763a","#8a4b32"].forEach((col,i)=>["ore_","chunk_"].forEach(pre=>{if(!scene.textures.exists(pre+kinds[i]))makeCanvasTex(scene,pre+kinds[i],32,32,c=>{c.fillStyle=col;c.fillRect(3,6,26,22);});}));
+  makeCanvasTex(scene,"furnaceTex",32,36,c=>{c.fillStyle="#6d737c";c.fillRect(2,6,28,30);c.fillStyle="#9aa1aa";c.fillRect(0,4,32,6);c.fillStyle="#1b1d22";c.fillRect(8,18,16,14);c.fillStyle="#ff8a2a";c.fillRect(10,25,12,7);c.fillStyle="#ffd45c";c.fillRect(13,28,6,4);});
+  makeCanvasTex(scene,"birdTex",22,18,c=>{c.fillStyle="#d8473b";c.fillRect(5,6,11,8);c.fillRect(12,2,7,7);c.fillStyle="#8f2b25";c.fillRect(1,7,7,4);c.fillRect(7,9,7,3);c.fillStyle="#f5c542";c.fillRect(19,5,3,3);c.fillRect(8,14,2,4);c.fillRect(13,14,2,4);c.fillStyle="#000";c.fillRect(16,4,2,2);});
+  makeCanvasTex(scene,"glowTex",256,256,c=>{const g=c.createRadialGradient(128,128,0,128,128,128);g.addColorStop(0,"rgba(255,170,70,.45)");g.addColorStop(.5,"rgba(255,130,40,.18)");g.addColorStop(1,"rgba(255,110,20,0)");c.fillStyle=g;c.fillRect(0,0,256,256);});
   const tr=[{x:84,y:13,w:186,h:266},{x:310,y:13,w:174,h:266},{x:561,y:72,w:116,h:202},{x:782,y:81,w:114,h:193},{x:1011,y:130,w:93,h:145},{x:1206,y:82,w:146,h:193},{x:1408,y:25,w:184,h:250},{x:1637,y:59,w:164,h:216}];
   tr.forEach((r,i)=>cropSheet(scene,"treeSheet",`tree${i}Tex`,r));
   const icons={wood_sword:"woodSwordTex",wood_axe:"woodAxeTex",wood_pick:"woodPickTex",stone_sword:"stoneSwordTex",stone_axe:"stoneAxeTex",stone_pick:"stonePickTex"};
@@ -399,6 +427,9 @@ function preload() {
   this.load.image("grassSheet", "Polish_20261226_114029781.png");
   this.load.image("woodToolsSheet", "Polish_20261226_112925962.png");
   this.load.image("stoneToolsSheet", "Polish_20261226_113009106.png");
+  this.load.image("floorSheet", "Polish_20261226_141243941.png");
+  this.load.image("oreSheet", "Polish_20261226_141145797.png");
+  this.load.image("chunkSheet", "Polish_20261226_132305595.png");
   this.load.image("treeSheet", "Polish_20261226_112336453.png");
 }
 
@@ -470,7 +501,7 @@ function create() {
     const dx=(x-cx)/(MAP_W*0.39),dy=(y-cy)/(MAP_H*0.39),a=Math.atan2(dy,dx);
     const d=Math.hypot(dx,dy)+0.12*Math.sin(a*3+seed*.001)+0.075*Math.cos(a*5+seed*.002);
     let key="waterTex";
-    if(d<0.79){const r=rand();key=r<.65?"grassLowTex":r<.91?"grassMediumTex":"grassHighTex";grassTiles.push({x:x*TILE+16,y:y*TILE+16});}
+    if(d<0.79){const r=rand();key=r<.5?"grassLowTex":r<.9?"grassMediumTex":"grassHighTex";grassTiles.push({x:x*TILE+16,y:y*TILE+16});}
     else if(d<0.94){key="sandTex";sandTiles.push({x:x*TILE+16,y:y*TILE+16});}
     islandLayer.add(scene.add.image(x*TILE+16,y*TILE+16,key).setDepth(0));
   }
@@ -517,7 +548,13 @@ function create() {
   scene.cameras.main.setZoom(1.0);
 
   nightOverlay = scene.add.rectangle(0, 0, scene.scale.width, scene.scale.height, 0x0b1628, 0).setOrigin(0, 0).setScrollFactor(0).setDepth(9);
-  caveDarkness = scene.add.graphics().setScrollFactor(0).setDepth(8).setVisible(false);
+  caveDarkness = scene.add.image(0, 0, "glowTex").setDepth(8).setVisible(false);
+  torchGlow = scene.add.image(0, 0, "glowTex").setDepth(10).setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
+  lightKey = ""; caveFloor = null; caveCollider = null;
+  furnaces = scene.add.group();
+  furnaceSpots.forEach((f) => furnaces.add(scene.add.image(f.x, f.y, "furnaceTex").setDepth(4)));
+  birds = scene.add.group();
+  spawnBirds(scene);
 
   scene.scale.on("resize", (gameSize) => {
     if (nightOverlay?.active) nightOverlay.setSize(gameSize.width, gameSize.height);
@@ -570,14 +607,71 @@ function bindDomEvents() {
 }
 
 function drawCaveDarkness() {
-  if (!caveDarkness || !inCave) return;
-  const w = game.scale.width, h = game.scale.height;
-  const activeItem = hotbarSlots[activeSlot];
-  const hasLight = (activeItem && activeItem.id === "torch") || torchCount > 0;
-  caveDarkness.clear();
-  caveDarkness.fillStyle(0x05070c, hasLight ? 0.25 : 0.74);
-  caveDarkness.fillRect(0, 0, w, h);
-  caveDarkness.setVisible(true);
+  if (!caveDarkness || !inCave || !activeScene || !player) return;
+  const size = Math.ceil(Math.max(game.scale.width, game.scale.height) * 2.4);
+  const lit = torchCount > 0, key = size + "|" + lit;
+  if (key !== lightKey) {
+    lightKey = key;
+    const radius = (lit ? 210 : 80) * 512 / size;
+    caveDarkness.setTexture("glowTex");
+    makeCanvasTex(activeScene, "darkTex", 512, 512, (c) => {
+      const g = c.createRadialGradient(256, 256, radius * 0.25, 256, 256, radius);
+      g.addColorStop(0, `rgba(3,5,10,${lit ? 0 : 0.35})`);
+      g.addColorStop(0.6, `rgba(3,5,10,${lit ? 0.4 : 0.75})`);
+      g.addColorStop(1, `rgba(3,5,10,${lit ? 0.9 : 0.96})`);
+      c.fillStyle = g; c.fillRect(0, 0, 512, 512);
+    });
+    activeScene.textures.get("darkTex").setFilter(Phaser.Textures.FilterMode.LINEAR);
+    caveDarkness.setTexture("darkTex").setDisplaySize(size, size);
+  }
+  caveDarkness.setPosition(player.x, player.y).setVisible(true);
+}
+
+function updateGlow(time, isNight) {
+  if (!torchGlow) return;
+  const on = torchCount > 0 && (inCave || isNight);
+  const size = 300 + Math.sin(time / 90) * 7 + Math.sin(time / 230) * 9;
+  torchGlow.setVisible(on).setPosition(player.x, player.y).setDisplaySize(size, size);
+}
+
+function nearFurnace() {
+  return !!(player && furnaces && !inCave && furnaces.getChildren().some((f) => Phaser.Math.Distance.Between(player.x, player.y, f.x, f.y) < 80));
+}
+
+function spawnBirds(scene) {
+  birds.clear(true, true);
+  for (let i = 0; i < 9; i++) {
+    const b = scene.add.image(WORLD_W / 2 + Phaser.Math.Between(-420, 420), WORLD_H / 2 + Phaser.Math.Between(-320, 320), "birdTex").setDepth(6).setVisible(!inCave);
+    birds.add(b);
+  }
+}
+
+function updateBirds(delta) {
+  if (!birds || inCave) return;
+  for (const b of birds.getChildren()) {
+    let t = (b.getData("t") || 0) - delta;
+    const d = Phaser.Math.Distance.Between(player.x, player.y, b.x, b.y);
+    if (d < 70 && !isCrouching && t < 1500) {
+      const a = Math.atan2(b.y - player.y, b.x - player.x);
+      b.setData("vx", Math.cos(a) * 170).setData("vy", Math.sin(a) * 170); t = 1800;
+    } else if (t <= 0) {
+      const move = Math.random() < 0.5;
+      b.setData("vx", move ? Phaser.Math.Between(-25, 25) : 0).setData("vy", move ? Phaser.Math.Between(-25, 25) : 0);
+      t = Phaser.Math.Between(1600, 3000);
+    }
+    b.setData("t", t);
+    const vx = b.getData("vx") || 0;
+    b.x = Phaser.Math.Clamp(b.x + vx * delta / 1000, 40, WORLD_W - 40);
+    b.y = Phaser.Math.Clamp(b.y + (b.getData("vy") || 0) * delta / 1000, 40, WORLD_H - 40);
+    if (vx) b.setFlipX(vx < 0);
+  }
+}
+
+function respawn() {
+  if (inCave) exitCave();
+  hp = 100; hunger = 100;
+  player.setPosition(WORLD_W / 2, WORLD_H / 2);
+  setStatusMessage("You passed out and woke up at the start."); syncHud(true); saveGame();
 }
 
 function regrowStumps(){
@@ -587,6 +681,7 @@ function regrowStumps(){
     const age=Math.min(3,(t.getData("growthDays")||0)+1);t.setData("growthDays",age);t.setData("hits",0);applyTreeStage(t,age);
     const idx=t.getData("treeIndex");if(idx!==undefined)treeStates[idx]={growthDays:age,hits:0,variant:t.getData("variant")||0,kind:t.getData("kind")||"tree"};
   }
+  if (birds) spawnBirds(activeScene);
   setStatusMessage(`Day ${day}! Saplings have grown.`);saveGame();
 }
 function update(time, delta) {
@@ -603,6 +698,10 @@ function update(time, delta) {
     nightOverlay.alpha = Phaser.Math.Linear(nightOverlay.alpha, target, 0.02);
   }
   if (inCave) drawCaveDarkness();
+  updateGlow(time, isNight);
+  updateBirds(delta);
+  hungerMs += delta;
+  if (hungerMs >= 6000) { hungerMs = 0; hunger = Math.max(0, hunger - 1); }
 
   hpDrainAccumulatorMs += delta;
   if (hpDrainAccumulatorMs >= 4000) {
@@ -610,6 +709,9 @@ function update(time, delta) {
     const nearFire = campfires.getChildren().some((f) => f.active && Phaser.Math.Distance.Between(player.x, player.y, f.x, f.y) < 95);
     if (!inCave && isNight && !nearFire && hp > 0) { hp = Math.max(0, hp - 5); setStatusMessage("Cold night! Place a campfire."); }
     else if (nearFire && hp < 100) hp = Math.min(100, hp + 3);
+    if (hunger === 0) { hp = Math.max(0, hp - 3); setStatusMessage("Starving! Eat something."); }
+    else if (hunger > 70 && hp < 100 && !isNight) hp = Math.min(100, hp + 1);
+    if (hp <= 0) respawn();
   }
   syncHud(false);
 
@@ -637,10 +739,22 @@ function interact() {
   if (!scene || !player || isLoadingCave) return;
 
   const equipped = hotbarSlots[activeSlot];
-  if (equipped?.id === "wood_sword" || equipped?.id === "stone_sword") { setStatusMessage("Sword equipped — enemies are not added yet."); return; }
-  if (equipped?.id === "coconut" && coconuts > 0 && hp < 100) {
-    coconuts -= 1; hp = Math.min(100, hp + 20); playSfx("eat");
-    setStatusMessage("Ate a Coconut (+20 HP)!"); syncHud(true); saveGame(); return;
+  if ((equipped?.id === "coconut" && coconuts > 0) || (equipped?.id === "meat" && meat > 0)) {
+    if (hunger >= 100 && hp >= 100) return setStatusMessage("You are full.");
+    const isMeat = equipped.id === "meat";
+    if (isMeat) meat -= 1; else coconuts -= 1;
+    hunger = Math.min(100, hunger + (isMeat ? 30 : 20)); hp = Math.min(100, hp + 10); playSfx("eat");
+    setStatusMessage(isMeat ? "Ate meat (+30 food)." : "Ate a coconut (+20 food)."); syncHud(true); saveGame(); return;
+  }
+  if (equipped?.id === "furnace" && furnaceItems > 0 && !inCave) {
+    furnaceItems -= 1; furnaceSpots.push({ x: player.x, y: player.y + 30 });
+    furnaces.add(scene.add.image(player.x, player.y + 30, "furnaceTex").setDepth(4));
+    playSfx("place"); setStatusMessage("Furnace placed. Open Craft beside it to smelt."); syncHud(true); saveGame(); return;
+  }
+  const bird = !inCave && birds.getChildren().find((b) => Phaser.Math.Distance.Between(player.x, player.y, b.x, b.y) < 55);
+  if (bird) {
+    bird.destroy(); meat += 1; autoFillEmptyHotbar("meat"); playSfx("wood");
+    setStatusMessage("Caught a bird: +1 Meat."); syncHud(true); saveGame(); return;
   }
   if (equipped?.id === "campfire" && campfireItems > 0 && !inCave) {
     campfireItems -= 1;
@@ -656,17 +770,17 @@ function interact() {
       const d = Phaser.Math.Distance.Between(player.x, player.y, node.x, node.y);
       if (d < bestDist) { bestDist = d; hitNode = node; }
     }
-    if (!hitNode) return setStatusMessage("Move closer to stone or coal.");
+    if (!hitNode) return setStatusMessage("Move closer to an ore.");
     const kind = hitNode.getData("kind");
-    if (kind === "stone") {
-      if (!hasWoodPick && !hasStonePick) return setStatusMessage("Craft a Wood Pickaxe to mine Stone!");
-      const gain = hasStonePick ? 2 : 1; stone += gain; autoFillEmptyHotbar("stone"); playSfx("stone");
-      setStatusMessage(`Mined +${gain} Stone!`); hitNode.destroy(); syncHud(true); saveGame();
-    } else {
-      if (!hasStonePick) return setStatusMessage("Craft a Stone Pickaxe to mine Coal!");
-      coal += 1; autoFillEmptyHotbar("coal"); playSfx("stone");
-      setStatusMessage("Mined +1 Coal!"); hitNode.destroy(); syncHud(true); saveGame();
-    }
+    const hard = kind === "copper" || kind === "iron";
+    if (hard && !hasStonePick) return setStatusMessage(`Craft a Stone Pickaxe to mine ${kind}!`);
+    if (!hasWoodPick && !hasStonePick) return setStatusMessage("Craft a Wood Pickaxe first!");
+    const gain = kind === "stone" && hasStonePick ? 2 : 1;
+    if (kind === "stone") stone += gain; else if (kind === "coal") coal += gain; else if (kind === "copper") copper += gain; else iron += gain;
+    if (kind === "stone" || kind === "coal") autoFillEmptyHotbar(kind);
+    const drop = scene.add.image(hitNode.x, hitNode.y, "chunk_" + kind).setDisplaySize(28, 26).setDepth(9);
+    scene.tweens.add({ targets: drop, y: drop.y - 34, alpha: 0, duration: 700, onComplete: () => drop.destroy() });
+    hitNode.destroy(); playSfx("stone"); setStatusMessage(`Mined +${gain} ${kind}!`); syncHud(true); saveGame();
     return;
   }
 
@@ -709,20 +823,30 @@ function enterCaveWithLoader(scene) {
     trees.getChildren().forEach((t) => { if (t.body) t.body.enable = false; });
     caveEntrances.getChildren().forEach((h) => { h.setVisible(false); h.getData("label")?.setVisible(false); if (h.body) h.body.enable = false; });
     rocks.getChildren().forEach((o) => { if (o.body) o.body.enable = false; });
-    caveBg.setVisible(true); caveBg.getData("details")?.setVisible(true);
     const exitBtn = document.getElementById("btn-exit-cave");
     if (exitBtn) exitBtn.style.display = "inline-block";
     if (caveNodes) caveNodes.clear(true, true);
     caveNodes = scene.physics.add.staticGroup();
     const safeX = WORLD_W / 2, safeY = WORLD_H / 2 + 120;
-    for (let i = 0; i < 42; i++) {
-      let x = Phaser.Math.Between(100, WORLD_W - 100), y = Phaser.Math.Between(100, WORLD_H - 100);
-      if (Phaser.Math.Distance.Between(x, y, safeX, safeY) < 115) x = Math.min(WORLD_W - 100, x + 150);
-      const isCoal = i % 4 === 0;
-      const ore = scene.add.image(x, y, isCoal ? "coalNodeTex" : "stoneNodeTex").setDepth(4);
-      ore.setData("kind", isCoal ? "coal" : "stone");
-      scene.physics.add.existing(ore, true); caveNodes.add(ore);
+    makeCanvasTex(scene, "caveFloorTex", CAVE_W, CAVE_H, (c) => {
+      for (let y = 0; y < CAVE_H; y += 64) for (let x = 0; x < CAVE_W; x += 64) {
+        const n = Math.random(), k = "floor" + (n < 0.4 ? 3 : n < 0.7 ? 0 : n < 0.88 ? 1 : 2);
+        c.fillStyle = "#453c37"; c.fillRect(x, y, 64, 64);
+        if (scene.textures.exists(k)) c.drawImage(scene.textures.get(k).getSourceImage(), x, y, 64, 64);
+      }
+    });
+    caveFloor = scene.add.image(0, 0, "caveFloorTex").setOrigin(0).setDepth(1);
+    scene.physics.world.setBounds(0, 0, CAVE_W, CAVE_H); scene.cameras.main.setBounds(0, 0, CAVE_W, CAVE_H);
+    for (let i = 0; i < 110; i++) {
+      const x = Phaser.Math.Between(60, CAVE_W - 60), y = Phaser.Math.Between(60, CAVE_H - 60);
+      if (Phaser.Math.Distance.Between(x, y, safeX, safeY) < 115) continue;
+      const n = Math.random(), kind = n < 0.55 ? "stone" : n < 0.8 ? "coal" : n < 0.93 ? "copper" : "iron";
+      const ore = scene.add.image(x, y, "ore_" + kind).setDisplaySize(40, 40).setDepth(4);
+      ore.setData("kind", kind);
+      scene.physics.add.existing(ore, true); fitHitbox(ore, 30, 22); caveNodes.add(ore);
     }
+    caveCollider = scene.physics.add.collider(player, caveNodes);
+    furnaces.setVisible(false); birds.setVisible(false);
     player.setPosition(safeX, safeY); player.body.setVelocity(0,0); startMusicLoop(); drawCaveDarkness();
     document.getElementById("cave-loader")?.classList.remove("show");
     isLoadingCave = false;
@@ -734,7 +858,11 @@ function enterCaveWithLoader(scene) {
 function exitCave() {
   if (!inCave) return;
   inCave = false;
+  if (caveCollider) { caveCollider.destroy(); caveCollider = null; }
   if (caveNodes) { caveNodes.clear(true, true); caveNodes = null; }
+  if (caveFloor) { caveFloor.destroy(); caveFloor = null; }
+  activeScene.physics.world.setBounds(0, 0, WORLD_W, WORLD_H); activeScene.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
+  furnaces.setVisible(true); birds.setVisible(true); torchGlow.setVisible(false);
   caveBg.setVisible(false); caveBg.getData("details")?.setVisible(false); caveDarkness.setVisible(false);
   islandLayer.setVisible(true); trees.setVisible(true); rocks?.setVisible(true); campfires.setVisible(true);
   trees.getChildren().forEach((t) => { if (t.body) t.body.enable = (t.getData("growthDays") ?? 3) >= 3; });
@@ -758,7 +886,25 @@ function craftItem(item) {
   else if (item === "wood_sword" && !hasWoodSword && wood >= 4 && sticks >= 1) { wood -= 4; sticks -= 1; hasWoodSword = true; autoFillEmptyHotbar("wood_sword"); playSfx("place"); setStatusMessage("Crafted Wooden Sword!"); }
   else if (item === "stone_sword" && !hasStoneSword && wood >= 2 && stone >= 5 && sticks >= 1) { wood -= 2; stone -= 5; sticks -= 1; hasStoneSword = true; autoFillEmptyHotbar("stone_sword"); playSfx("place"); setStatusMessage("Crafted Stone Sword!"); }
   else if (item === "bandage" && wood >= 4 && hp < 100) { wood -= 4; hp = Math.min(100, hp + 25); playSfx("eat"); setStatusMessage("Used a Bandage (+25 HP)."); }
+  else if (item === "furnace" && stone >= 8) { stone -= 8; furnaceItems += 1; autoFillEmptyHotbar("furnace"); playSfx("place"); setStatusMessage("Crafted a Furnace! Equip it and tap Act."); }
+  else if (item === "copper_ingot" && nearFurnace() && coal >= 1 && copper >= 2) { coal -= 1; copper -= 2; copperIngot += 1; playSfx("place"); setStatusMessage("Smelted a Copper Ingot."); }
+  else if (item === "iron_ingot" && nearFurnace() && coal >= 1 && iron >= 2) { coal -= 1; iron -= 2; ironIngot += 1; playSfx("place"); setStatusMessage("Smelted an Iron Ingot."); }
   syncHud(true); saveGame();
 }
+
+// --- Beta 0.7 HUD ---
+(function setupHud() {
+  document.title = "Lost Island — Beta 0.7";
+  const badge = document.querySelector(".title-badge");
+  if (badge) badge.textContent = "Beta 0.7 · Top-Down Edition";
+  const style = document.createElement("style");
+  style.textContent = ".hot-slot img{width:34px;height:34px;object-fit:contain;pointer-events:none}#btn-textures{display:none}#message{top:132px}.bar{display:inline-block;width:60px;height:8px;margin:0 4px;background:#0008;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;width:100%}";
+  document.head.appendChild(style);
+  const pill = document.getElementById("hud-hp")?.parentElement;
+  if (pill) {
+    pill.innerHTML = '❤️<span class="bar"><i id="hp-fill" style="background:#e5484d"></i></span><span id="hud-hp">100</span>';
+    pill.insertAdjacentHTML("afterend", '<div class="hud-pill">🍗<span class="bar"><i id="food-fill" style="background:#e89a3c"></i></span><span id="hud-food">100</span></div>');
+  }
+})();
 
 renderWorldList();
