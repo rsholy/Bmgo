@@ -1,4 +1,4 @@
-// ISLAND: LOST — Beta 0.7 (game.js)
+// ISLAND: LOST — Beta 0.85 (game.js)
 const INDEX_KEY = "island_lost_0_5_3_worlds";
 let currentWorldId = null;
 
@@ -99,6 +99,7 @@ let campfireSpots = [];
 let hunger = 100, copper = 0, iron = 0, copperIngot = 0, ironIngot = 0, meat = 0, furnaceItems = 0, furnaceSpots = [];
 let furnaces, birds, caveFloor, caveCollider, torchGlow, lightKey = "", hungerMs = 0;
 const CAVE_W = 2816, CAVE_H = 2112;
+let hasIslandMap = false, hasBoat = false, island = 1, otherIsland = {}, arriving = false, onWater = false, islandSeed = 1337, boatSprite, mapItem;
 let toolIconData = {};
 let inCave = false, isLoadingCave = false;
 let lastCaveEntrance = { x: 640, y: 480 };
@@ -122,6 +123,7 @@ function resetStateForLoad() {
   wood = sticks = stone = coal = coconuts = campfireItems = torchCount = 0;
   hasWoodAxe = hasStoneAxe = hasWoodPick = hasStonePick = false;
   hasWoodSword = hasStoneSword = false; treeStates = {}; campfireSpots = [];
+  hasIslandMap = hasBoat = arriving = onWater = false; island = 1; otherIsland = {};
   hunger = 100; copper = iron = copperIngot = ironIngot = meat = furnaceItems = hungerMs = 0; furnaceSpots = [];
   touchDirs.up = touchDirs.down = touchDirs.left = touchDirs.right = false;
   hp = 100; day = 1; activeSlot = 0; cycleElapsedMs = 0; hpDrainAccumulatorMs = 0;
@@ -182,7 +184,7 @@ function saveGame() {
     localStorage.setItem(worldSaveKey(currentWorldId), JSON.stringify({
       wood, sticks, stone, coal, coconuts, campfireItems, torchCount,
       hasWoodAxe, hasStoneAxe, hasWoodPick, hasStonePick, hasWoodSword, hasStoneSword,
-      treeStates, campfireSpots, furnaceSpots, hunger, copper, iron, copperIngot, ironIngot, meat, furnaceItems, hp, day, cycleElapsedMs, activeSlot,
+      treeStates, campfireSpots, furnaceSpots, hasIslandMap, hasBoat, island, otherIsland, hunger, copper, iron, copperIngot, ironIngot, meat, furnaceItems, hp, day, cycleElapsedMs, activeSlot,
       hotbarIds: hotbarSlots.map((s) => (s ? s.id : null))
     }));
   } catch {}
@@ -204,6 +206,7 @@ function loadGame() {
     hunger = Number(d.hunger ?? 100); copper = Number(d.copper) || 0; iron = Number(d.iron) || 0;
     copperIngot = Number(d.copperIngot) || 0; ironIngot = Number(d.ironIngot) || 0; meat = Number(d.meat) || 0;
     furnaceItems = Number(d.furnaceItems) || 0; furnaceSpots = Array.isArray(d.furnaceSpots) ? d.furnaceSpots : [];
+    hasIslandMap = Boolean(d.hasIslandMap); hasBoat = Boolean(d.hasBoat); island = d.island === 2 ? 2 : 1; otherIsland = d.otherIsland || {};
     hp = Math.max(0, Math.min(100, Number(d.hp ?? 100)));
     day = Math.max(1, Number(d.day) || 1);
     cycleElapsedMs = Number(d.cycleElapsedMs) || 0;
@@ -298,7 +301,7 @@ function syncHud(forceMenus = false) {
   if (ft) ft.textContent = String(hunger);
   if (hudTime && hudTime.textContent !== timeText) hudTime.textContent = timeText;
 
-  const stateKey = `${wood}|${sticks}|${stone}|${coal}|${coconuts}|${campfireItems}|${torchCount}|${hasWoodAxe}|${hasStoneAxe}|${hasWoodPick}|${hasStonePick}|${hasWoodSword}|${hasStoneSword}|${hp}|${activeSlot}|${meat}|${copper}|${iron}|${copperIngot}|${ironIngot}|${furnaceItems}|${nearFurnace()}`;
+  const stateKey = `${wood}|${sticks}|${stone}|${coal}|${coconuts}|${campfireItems}|${torchCount}|${hasWoodAxe}|${hasStoneAxe}|${hasWoodPick}|${hasStonePick}|${hasWoodSword}|${hasStoneSword}|${hp}|${activeSlot}|${meat}|${copper}|${iron}|${copperIngot}|${ironIngot}|${furnaceItems}|${nearFurnace()}|${hasBoat}|${hasIslandMap}`;
   if (forceMenus || stateKey !== lastHudText) {
     lastHudText = stateKey;
     syncHotbar();
@@ -318,6 +321,8 @@ function renderBackpack() {
   if (coconuts > 0) items.push({ id: "coconut", label: "🥥 Coconut", val: coconuts });
   if (torchCount > 0) items.push({ id: "torch", label: "🔦 Torch", val: torchCount });
   if (campfireItems > 0) items.push({ id: "campfire", label: "🔥 Campfire", val: campfireItems });
+  if (hasBoat) items.push({ id: "sticks", label: "⛵ Boat", val: 1 });
+  if (hasIslandMap) items.push({ id: "sticks", label: "🗺️ Island Map", val: 1 });
   if (meat > 0) items.push({ id: "meat", label: "🍗 Meat", val: meat });
   if (furnaceItems > 0) items.push({ id: "furnace", label: "🧱 Furnace", val: furnaceItems });
   [["🟠 Copper", copper], ["🟤 Iron", iron], ["🟧 Copper Ingot", copperIngot], ["⬜ Iron Ingot", ironIngot]].forEach(([label, val]) => { if (val > 0) items.push({ id: "sticks", label, val }); });
@@ -354,6 +359,7 @@ function renderCrafting() {
   if (!hasStoneSword && wood >= 2 && stone >= 5 && sticks >= 1) r.push(`<div class="panel-item"><span>🗡️ Stone Sword (2W 5R 1St)</span><button type="button" class="craft-btn" onclick="craftItem('stone_sword')">Make</button></div>`);
   if (wood >= 4 && hp < 100) r.push(`<div class="panel-item"><span>🩹 Bandage (4W)</span><button type="button" class="craft-btn" onclick="craftItem('bandage')">Use</button></div>`);
   const row = (label, id) => r.push(`<div class="panel-item"><span>${label}</span><button type="button" class="craft-btn" onclick="craftItem('${id}')">Make</button></div>`);
+  if (!hasBoat && wood >= 10 && sticks >= 4) row("⛵ Boat (10W 4St)", "boat");
   if (stone >= 8) row("🧱 Furnace (8R)", "furnace");
   if (nearFurnace() && coal >= 1 && copper >= 2) row("🟧 Copper Ingot (2 Cu 1C)", "copper_ingot");
   if (nearFurnace() && coal >= 1 && iron >= 2) row("⬜ Iron Ingot (2 Fe 1C)", "iron_ingot");
@@ -494,7 +500,8 @@ function create() {
   campfireSpots.forEach((f) => campfires.add(scene.add.rectangle(f.x, f.y, 18, 18, 0xff7b29).setDepth(4)));
 
   const worldMeta = getWorlds().find((w) => w.id === currentWorldId);
-  const seed = worldMeta ? worldMeta.seed : 1337;
+  const seed = (worldMeta ? worldMeta.seed : 1337) + (island === 2 ? 7777 : 0);
+  islandSeed = seed;
   let rngState = seed >>> 0; const rand=()=>{rngState=(rngState*1664525+1013904223)>>>0;return rngState/4294967296;};
   const cx=MAP_W/2,cy=MAP_H/2,grassTiles=[],sandTiles=[];
   for(let y=0;y<MAP_H;y++)for(let x=0;x<MAP_W;x++){
@@ -555,6 +562,19 @@ function create() {
   furnaceSpots.forEach((f) => furnaces.add(scene.add.image(f.x, f.y, "furnaceTex").setDepth(4)));
   birds = scene.add.group();
   spawnBirds(scene);
+  mapItem = null;
+  makeCanvasTex(scene, "boatTex", 52, 30, (c) => {
+    c.fillStyle = "#5a3518"; c.beginPath(); c.moveTo(2, 6); c.lineTo(50, 6); c.lineTo(40, 28); c.lineTo(12, 28); c.closePath(); c.fill();
+    c.fillStyle = "#a8692f"; c.fillRect(5, 8, 42, 6); c.fillStyle = "#c98a45"; c.fillRect(2, 4, 48, 4);
+  });
+  boatSprite = scene.add.image(0, 0, "boatTex").setDepth(5.5).setVisible(false);
+  if (arriving) {
+    arriving = false;
+    let x = WORLD_W / 2;
+    while (x > 48 && !waterAt(x + 32, WORLD_H / 2)) x -= TILE;
+    player.setPosition(x, WORLD_H / 2);
+    setStatusMessage(island === 2 ? "You reached the second island!" : "You are back on your first island.");
+  }
 
   scene.scale.on("resize", (gameSize) => {
     if (nightOverlay?.active) nightOverlay.setSize(gameSize.width, gameSize.height);
@@ -667,6 +687,33 @@ function updateBirds(delta) {
   }
 }
 
+function waterAt(px, py) {
+  const dx = (Math.floor(px / TILE) - MAP_W / 2) / (MAP_W * 0.39), dy = (Math.floor(py / TILE) - MAP_H / 2) / (MAP_H * 0.39), a = Math.atan2(dy, dx);
+  return Math.hypot(dx, dy) + 0.12 * Math.sin(a * 3 + islandSeed * 0.001) + 0.075 * Math.cos(a * 5 + islandSeed * 0.002) >= 0.94;
+}
+
+function updateBoat() {
+  onWater = !inCave && waterAt(player.x, player.y);
+  if (boatSprite) boatSprite.setVisible(hasBoat && onWater).setPosition(player.x, player.y + 12);
+  const btn = document.getElementById("btn-map");
+  if (btn) btn.style.display = hasBoat && hasIslandMap && onWater ? "block" : "none";
+  if (inCave && mapItem && Phaser.Math.Distance.Between(player.x, player.y, mapItem.x, mapItem.y) < 36) {
+    mapItem.destroy(); mapItem = null; hasIslandMap = true; playSfx("place");
+    setStatusMessage("You found the Island Map! Now use a boat."); syncHud(true); saveGame();
+  }
+}
+
+function travelWithMap() {
+  if (!hasBoat || !hasIslandMap || !onWater || inCave || isLoadingCave) return;
+  stopAllMovement(); closePanels();
+  const next = otherIsland;
+  otherIsland = { treeStates, campfireSpots, furnaceSpots };
+  treeStates = next.treeStates || {}; campfireSpots = next.campfireSpots || []; furnaceSpots = next.furnaceSpots || [];
+  island = island === 1 ? 2 : 1; arriving = true; onWater = false;
+  saveGame();
+  activeScene.scene.restart();
+}
+
 function respawn() {
   if (inCave) exitCave();
   hp = 100; hunger = 100;
@@ -700,6 +747,7 @@ function update(time, delta) {
   if (inCave) drawCaveDarkness();
   updateGlow(time, isNight);
   updateBirds(delta);
+  updateBoat();
   hungerMs += delta;
   if (hungerMs >= 6000) { hungerMs = 0; hunger = Math.max(0, hunger - 1); }
 
@@ -846,6 +894,12 @@ function enterCaveWithLoader(scene) {
       scene.physics.add.existing(ore, true); fitHitbox(ore, 30, 22); caveNodes.add(ore);
     }
     caveCollider = scene.physics.add.collider(player, caveNodes);
+    if (!hasIslandMap) {
+      const a = Math.random() * Math.PI * 2;
+      mapItem = scene.add.text(Phaser.Math.Clamp(safeX + Math.cos(a) * 420, 60, CAVE_W - 60), Phaser.Math.Clamp(safeY + Math.sin(a) * 420, 60, CAVE_H - 60), "🗺️", { fontSize: "28px" }).setOrigin(0.5).setDepth(9);
+      setStatusMessage("An old map is hidden in this cave. Look for it!");
+    }
+    boatSprite.setVisible(false);
     furnaces.setVisible(false); birds.setVisible(false);
     player.setPosition(safeX, safeY); player.body.setVelocity(0,0); startMusicLoop(); drawCaveDarkness();
     document.getElementById("cave-loader")?.classList.remove("show");
@@ -860,6 +914,7 @@ function exitCave() {
   inCave = false;
   if (caveCollider) { caveCollider.destroy(); caveCollider = null; }
   if (caveNodes) { caveNodes.clear(true, true); caveNodes = null; }
+  if (mapItem) { mapItem.destroy(); mapItem = null; }
   if (caveFloor) { caveFloor.destroy(); caveFloor = null; }
   activeScene.physics.world.setBounds(0, 0, WORLD_W, WORLD_H); activeScene.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
   furnaces.setVisible(true); birds.setVisible(true); torchGlow.setVisible(false);
@@ -886,6 +941,7 @@ function craftItem(item) {
   else if (item === "wood_sword" && !hasWoodSword && wood >= 4 && sticks >= 1) { wood -= 4; sticks -= 1; hasWoodSword = true; autoFillEmptyHotbar("wood_sword"); playSfx("place"); setStatusMessage("Crafted Wooden Sword!"); }
   else if (item === "stone_sword" && !hasStoneSword && wood >= 2 && stone >= 5 && sticks >= 1) { wood -= 2; stone -= 5; sticks -= 1; hasStoneSword = true; autoFillEmptyHotbar("stone_sword"); playSfx("place"); setStatusMessage("Crafted Stone Sword!"); }
   else if (item === "bandage" && wood >= 4 && hp < 100) { wood -= 4; hp = Math.min(100, hp + 25); playSfx("eat"); setStatusMessage("Used a Bandage (+25 HP)."); }
+  else if (item === "boat" && !hasBoat && wood >= 10 && sticks >= 4) { wood -= 10; sticks -= 4; hasBoat = true; playSfx("place"); setStatusMessage("Boat ready! Walk into the water to use it."); }
   else if (item === "furnace" && stone >= 8) { stone -= 8; furnaceItems += 1; autoFillEmptyHotbar("furnace"); playSfx("place"); setStatusMessage("Crafted a Furnace! Equip it and tap Act."); }
   else if (item === "copper_ingot" && nearFurnace() && coal >= 1 && copper >= 2) { coal -= 1; copper -= 2; copperIngot += 1; playSfx("place"); setStatusMessage("Smelted a Copper Ingot."); }
   else if (item === "iron_ingot" && nearFurnace() && coal >= 1 && iron >= 2) { coal -= 1; iron -= 2; ironIngot += 1; playSfx("place"); setStatusMessage("Smelted an Iron Ingot."); }
@@ -894,12 +950,16 @@ function craftItem(item) {
 
 // --- Beta 0.7 HUD ---
 (function setupHud() {
-  document.title = "Lost Island — Beta 0.7";
+  document.title = "Lost Island — Beta 0.85";
   const badge = document.querySelector(".title-badge");
-  if (badge) badge.textContent = "Beta 0.7 · Top-Down Edition";
+  if (badge) badge.textContent = "Beta 0.85 · Top-Down Edition";
   const style = document.createElement("style");
   style.textContent = ".hot-slot img{width:34px;height:34px;object-fit:contain;pointer-events:none}#btn-textures{display:none}#message{top:132px}.bar{display:inline-block;width:60px;height:8px;margin:0 4px;background:#0008;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;width:100%}";
   document.head.appendChild(style);
+  const map = document.createElement("button");
+  map.id = "btn-map"; map.type = "button"; map.textContent = "🗺️ Use Map"; map.style.display = "none";
+  map.onclick = travelWithMap;
+  document.getElementById("action-pad")?.prepend(map);
   const pill = document.getElementById("hud-hp")?.parentElement;
   if (pill) {
     pill.innerHTML = '❤️<span class="bar"><i id="hp-fill" style="background:#e5484d"></i></span><span id="hud-hp">100</span>';
