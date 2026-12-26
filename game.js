@@ -1,5 +1,5 @@
-// ISLAND: LOST — Beta 0.5 (game.js)
-const INDEX_KEY = "island_lost_0_5_worlds";
+// ISLAND: LOST — Beta 0.5.3 (game.js)
+const INDEX_KEY = "island_lost_0_5_3_worlds";
 let currentWorldId = null;
 
 function getWorlds() {
@@ -9,9 +9,8 @@ function setWorlds(list) {
   try { localStorage.setItem(INDEX_KEY, JSON.stringify(list)); } catch {}
 }
 function worldSaveKey(id) {
-  return `island_lost_0_5_save_${id}`;
+  return `island_lost_0_5_3_save_${id}`;
 }
-
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
 }
@@ -56,6 +55,7 @@ function deleteWorld(id) {
 }
 
 function openWorld(id) {
+  unlockAudio();
   currentWorldId = id;
   document.getElementById("title-screen")?.classList.add("hidden");
   document.body.classList.add("in-game");
@@ -68,10 +68,7 @@ function returnToHome() {
   saveGame();
   stopAllMovement();
   closePanels();
-  firstPerson = false;
-  document.body.classList.remove("fp-mode", "in-game");
-  const viewBtn = document.getElementById("toggle-view");
-  if (viewBtn) viewBtn.textContent = "👁️ 1st Person";
+  document.body.classList.remove("in-game");
   document.getElementById("title-screen")?.classList.remove("hidden");
   renderWorldList();
 }
@@ -82,7 +79,7 @@ const config = {
   width: window.innerWidth,
   height: window.innerHeight,
   parent: "game-root",
-  backgroundColor: "#165b84",
+  backgroundColor: "#1a6d9c",
   pixelArt: true,
   scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
   physics: { default: "arcade", arcade: { debug: false } },
@@ -95,7 +92,7 @@ let activeScene = null;
 let player, cursors, keys, trees, campfires, caveEntrances, caveNodes;
 let islandLayer, caveBg, caveDarkness, nightOverlay;
 let spriteReady = false, lastFacing = "down", isCrouching = false;
-let inCave = false, isLoadingCave = false, firstPerson = false;
+let inCave = false, isLoadingCave = false;
 let lastCaveEntrance = { x: 640, y: 480 };
 
 let wood = 0, sticks = 0, stone = 0, coal = 0, coconuts = 0;
@@ -140,10 +137,8 @@ function playTone(freq, duration = 0.12, type = "square", gainVal = 0.04) {
   if (audioMuted || !audioCtx || audioCtx.state !== "running") return;
   const now = audioCtx.currentTime;
   const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, now);
-  g.gain.setValueAtTime(gainVal, now);
-  g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  osc.type = type; osc.frequency.setValueAtTime(freq, now);
+  g.gain.setValueAtTime(gainVal, now); g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   osc.connect(g); g.connect(audioCtx.destination);
   osc.start(now); osc.stop(now + duration);
 }
@@ -201,7 +196,7 @@ function loadGame() {
   } catch {}
 }
 
-// --- UI & Held Item ---
+// --- UI & Hotbar ---
 function setStatusMessage(text) {
   const el = document.getElementById("message");
   if (el) el.textContent = text;
@@ -242,26 +237,6 @@ function getItemMeta(id) {
   }
 }
 
-function syncHeldItem() {
-  const slot = hotbarSlots[activeSlot];
-  const meta = slot ? getItemMeta(slot.id) : null;
-  const handItem = document.getElementById("hand-item");
-  const handView = document.getElementById("hand-view");
-  if (handItem) handItem.textContent = meta ? meta.icon : "✋";
-  if (handView) {
-    const glowing = Boolean(slot && slot.id === "torch" && torchCount > 0);
-    handView.style.filter = glowing ? "drop-shadow(0 0 24px rgba(255, 200, 92, 0.95))" : "none";
-  }
-}
-
-function swingHand() {
-  const handView = document.getElementById("hand-view");
-  if (!handView) return;
-  handView.classList.remove("swing");
-  void handView.offsetWidth;
-  handView.classList.add("swing");
-}
-
 function autoFillEmptyHotbar(id) {
   if (hotbarSlots.some((s) => s && s.id === id)) return;
   const idx = hotbarSlots.findIndex((s) => s === null);
@@ -283,7 +258,6 @@ function syncHotbar() {
     if (meta) slotEl.innerHTML = `${meta.icon}<span class="qty">${meta.qty}</span>`;
     else { if (entry) hotbarSlots[i] = null; slotEl.innerHTML = ""; }
   }
-  syncHeldItem();
 }
 
 function syncHud(forceMenus = false) {
@@ -329,7 +303,7 @@ function renderBackpack() {
 
 function pinToActiveSlot(id) {
   assignHotbarSlot(activeSlot, id);
-  setStatusMessage(`Holding ${id.replace("_", " ")} in slot ${activeSlot + 1}.`);
+  setStatusMessage(`Equipped ${id.replace("_", " ")} in slot ${activeSlot + 1}.`);
   renderBackpack();
 }
 
@@ -348,118 +322,77 @@ function renderCrafting() {
   craftList.innerHTML = r.length ? r.join("") : `<div class="panel-item"><span>Gather items to unlock recipes</span></div>`;
 }
 
-// --- Dynamic Sky + Horizon Blend ---
-function drawSky(cyclePos, timeMs) {
-  const canvas = document.getElementById("sky-layer");
-  if (!canvas || !firstPerson || inCave) return;
-  const w = canvas.width = window.innerWidth;
-  const h = canvas.height = window.innerHeight;
-  const ctx = canvas.getContext("2d");
-
-  const isSunset = cyclePos >= 0.58 && cyclePos < NIGHT_START_RATIO;
-  const isNight = cyclePos >= NIGHT_START_RATIO;
-
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.72);
-  if (isNight) {
-    skyGrad.addColorStop(0, "#040814");
-    skyGrad.addColorStop(0.6, "#10213d");
-    skyGrad.addColorStop(1, "#1e3a5f");
-  } else if (isSunset) {
-    skyGrad.addColorStop(0, "#1c3354");
-    skyGrad.addColorStop(0.45, "#cf644e");
-    skyGrad.addColorStop(1, "#f7c266");
-  } else {
-    skyGrad.addColorStop(0, "#16679e");
-    skyGrad.addColorStop(0.55, "#4fb0d4");
-    skyGrad.addColorStop(1, "#cdebf7");
-  }
-  ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  if (isNight) {
-    ctx.fillStyle = "rgba(255,255,255,0.88)";
-    for (let i = 0; i < 56; i++) {
-      const sx = (i * 197 + 31) % w;
-      const sy = (i * 89 + 17) % (h * 0.48);
-      const s = i % 3 === 0 ? 2.2 : 1.3;
-      ctx.fillRect(sx, sy, s, s);
-    }
-  }
-
-  const arcX = w * (0.1 + 0.8 * cyclePos);
-  const arcY = h * (0.35 - Math.sin(cyclePos * Math.PI) * 0.24);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(arcX, arcY, isNight ? 24 : 36, 0, Math.PI * 2);
-  ctx.fillStyle = isNight ? "#f4f6ff" : (isSunset ? "#ff9d42" : "#fff1a8");
-  ctx.shadowColor = isNight ? "#9bbcff" : "#ffd166";
-  ctx.shadowBlur = 40;
-  ctx.fill();
-  ctx.restore();
-
-  ctx.fillStyle = isNight ? "rgba(180,205,240,0.16)" : (isSunset ? "rgba(255,196,162,0.48)" : "rgba(255,255,255,0.58)");
-  const drift = (timeMs * 0.016) % (w + 280);
-  for (let c = 0; c < 6; c++) {
-    const cx = ((c * 280 + drift) % (w + 280)) - 140;
-    const cy = h * (0.12 + (c % 3) * 0.075);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 66, 17, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 30, cy - 8, 40, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Horizon blend into the island ground
-  const blend = ctx.createLinearGradient(0, h * 0.42, 0, h);
-  blend.addColorStop(0, "rgba(0,0,0,0)");
-  blend.addColorStop(0.55, isNight ? "rgba(8, 16, 28, 0.55)" : "rgba(255, 245, 220, 0.16)");
-  blend.addColorStop(1, isNight ? "rgba(5, 10, 18, 0.88)" : "rgba(12, 34, 48, 0.45)");
-  ctx.fillStyle = blend;
-  ctx.fillRect(0, h * 0.42, w, h * 0.58);
-}
-
-function toggleFirstPerson() {
-  firstPerson = !firstPerson;
-  document.body.classList.toggle("fp-mode", firstPerson && !inCave);
-  const btn = document.getElementById("toggle-view");
-  if (btn) btn.textContent = firstPerson ? "🗺️ Top-Down" : "👁️ 1st Person";
-  if (activeScene) activeScene.cameras.main.setZoom(firstPerson && !inCave ? 1.45 : 1.0);
-  setStatusMessage(firstPerson ? "First-Person horizon sky active!" : "Top-Down island view.");
-}
-
-// --- Textures & Player ---
-function preload() {
-  this.load.on("loaderror", () => {});
-  this.load.image("playerRaw", "Polish_20261225_134029906.jpg");
+// --- Upgraded Procedural Textures + Downloader ---
+function makeCanvasTex(scene, key, w, h, drawFn) {
+  if (scene.textures.exists(key)) return;
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  drawFn(ctx, w, h);
+  scene.textures.addCanvas(key, c);
 }
 
 function makeTextures(scene) {
-  if (!scene.textures.exists("treeTex")) {
-    const c = document.createElement("canvas"); c.width = 32; c.height = 40;
-    const ctx = c.getContext("2d");
+  makeCanvasTex(scene, "grassTex", 32, 32, (ctx) => {
+    ctx.fillStyle = "#3a944b"; ctx.fillRect(0, 0, 32, 32);
+    ctx.fillStyle = "#48ab59"; ctx.fillRect(4, 6, 4, 4); ctx.fillRect(20, 18, 4, 4);
+    ctx.fillStyle = "#2d783c"; ctx.fillRect(12, 24, 5, 3); ctx.fillRect(25, 8, 3, 5);
+  });
+  makeCanvasTex(scene, "sandTex", 32, 32, (ctx) => {
+    ctx.fillStyle = "#e4ce8b"; ctx.fillRect(0, 0, 32, 32);
+    ctx.fillStyle = "#d4ba72"; ctx.fillRect(2, 10, 10, 2); ctx.fillRect(18, 22, 11, 2);
+    ctx.fillStyle = "#f0dfaa"; ctx.fillRect(8, 5, 3, 3);
+  });
+  makeCanvasTex(scene, "waterTex", 32, 32, (ctx) => {
+    ctx.fillStyle = "#2379ab"; ctx.fillRect(0, 0, 32, 32);
+    ctx.fillStyle = "#3594c9"; ctx.fillRect(4, 8, 12, 2); ctx.fillRect(16, 22, 10, 2);
+  });
+  makeCanvasTex(scene, "treeTex", 32, 40, (ctx) => {
     ctx.fillStyle = "#6e4324"; ctx.fillRect(12, 24, 8, 14);
-    ctx.fillStyle = "#4d2d16"; ctx.fillRect(17, 24, 3, 14);
-    ctx.fillStyle = "#145326"; ctx.fillRect(4, 12, 24, 14); ctx.fillRect(8, 6, 16, 8);
-    ctx.fillStyle = "#227a38"; ctx.fillRect(6, 10, 18, 11); ctx.fillRect(10, 4, 12, 7);
-    ctx.fillStyle = "#49b85b"; ctx.fillRect(9, 7, 7, 5);
-    scene.textures.addCanvas("treeTex", c);
-  }
-  if (!scene.textures.exists("palmTex")) {
-    const c = document.createElement("canvas"); c.width = 32; c.height = 44;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#8f6239"; ctx.fillRect(13, 18, 6, 22);
-    ctx.fillStyle = "#6e4324"; ctx.fillRect(13, 24, 6, 2); ctx.fillRect(13, 32, 6, 2);
-    ctx.fillStyle = "#2c8a3e"; ctx.fillRect(4, 10, 24, 6); ctx.fillRect(8, 5, 16, 6);
-    ctx.fillStyle = "#52c962"; ctx.fillRect(2, 13, 9, 4); ctx.fillRect(21, 13, 9, 4);
-    ctx.fillStyle = "#4a2e16"; ctx.fillRect(11, 15, 4, 4); ctx.fillRect(17, 15, 4, 4);
-    scene.textures.addCanvas("palmTex", c);
-  }
-  if (!scene.textures.exists("stumpTex")) {
-    const c = document.createElement("canvas"); c.width = 32; c.height = 40;
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#6e4324"; ctx.fillRect(11, 28, 10, 9);
-    ctx.fillStyle = "#b88a5c"; ctx.fillRect(12, 26, 8, 4);
-    scene.textures.addCanvas("stumpTex", c);
-  }
+    ctx.fillStyle = "#482913"; ctx.fillRect(17, 24, 3, 14);
+    ctx.fillStyle = "#124d23"; ctx.fillRect(3, 13, 26, 13); ctx.fillRect(7, 6, 18, 9);
+    ctx.fillStyle = "#227d39"; ctx.fillRect(5, 10, 20, 11); ctx.fillRect(9, 4, 14, 8);
+    ctx.fillStyle = "#54c766"; ctx.fillRect(8, 7, 8, 5); ctx.fillRect(18, 12, 5, 4);
+  });
+  makeCanvasTex(scene, "palmTex", 32, 44, (ctx) => {
+    ctx.fillStyle = "#96663c"; ctx.fillRect(13, 18, 6, 23);
+    ctx.fillStyle = "#694121"; ctx.fillRect(13, 23, 6, 2); ctx.fillRect(13, 30, 6, 2); ctx.fillRect(13, 37, 6, 2);
+    ctx.fillStyle = "#28853a"; ctx.fillRect(2, 10, 28, 6); ctx.fillRect(7, 5, 18, 6);
+    ctx.fillStyle = "#63d672"; ctx.fillRect(1, 13, 10, 4); ctx.fillRect(21, 13, 10, 4);
+    ctx.fillStyle = "#4f2f16"; ctx.fillRect(11, 15, 4, 4); ctx.fillRect(17, 15, 4, 4);
+  });
+  makeCanvasTex(scene, "stumpTex", 32, 40, (ctx) => {
+    ctx.fillStyle = "#6e4324"; ctx.fillRect(10, 28, 12, 10);
+    ctx.fillStyle = "#c89a6b"; ctx.fillRect(11, 26, 10, 4);
+    ctx.fillStyle = "#8f6038"; ctx.fillRect(14, 27, 4, 2);
+  });
+}
+
+function downloadIslandTextures() {
+  const scene = activeScene || game.scene.scenes[0];
+  if (!scene) return;
+  const keys = ["grassTex", "sandTex", "waterTex", "treeTex", "palmTex", "stumpTex"];
+  keys.forEach((key, idx) => {
+    const tex = scene.textures.get(key);
+    const src = tex?.getSourceImage?.();
+    if (!src || !src.toDataURL) return;
+    setTimeout(() => {
+      const a = document.createElement("a");
+      a.href = src.toDataURL("image/png");
+      a.download = `${key}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, idx * 220);
+  });
+  setStatusMessage("Downloading procedural PNG textures...");
+}
+
+// --- Preload & Player ---
+function preload() {
+  this.load.on("loaderror", () => {});
+  this.load.image("playerRaw", "Polish_20261225_134029906.jpg");
 }
 
 function buildPlayerSprite(scene, spawnX, spawnY) {
@@ -475,6 +408,14 @@ function buildPlayerSprite(scene, spawnX, spawnY) {
         const sctx = sheetCanvas.getContext("2d");
         sctx.imageSmoothingEnabled = false;
         sctx.drawImage(rawImg, 0, 0, sheetCanvas.width, sheetCanvas.height);
+        try {
+          const imgData = sctx.getImageData(0, 0, sheetCanvas.width, sheetCanvas.height);
+          const d = imgData.data;
+          for (let i = 0; i < d.length; i += 4) {
+            if (d[i] >= 238 && d[i + 1] >= 238 && d[i + 2] >= 238) d[i + 3] = 0;
+          }
+          sctx.putImageData(imgData, 0, 0);
+        } catch {}
         if (scene.textures.exists("playerSheet")) scene.textures.remove("playerSheet");
         scene.textures.addSpriteSheet("playerSheet", sheetCanvas, { frameWidth: frameW, frameHeight: frameH });
         const spr = scene.physics.add.sprite(spawnX, spawnY, "playerSheet", 1);
@@ -523,10 +464,10 @@ function create() {
       const dx = (x - cx) / 15.5, dy = (y - cy) / 11.2;
       const angle = Math.atan2(dy, dx);
       const dist = Math.hypot(dx, dy) + 0.14 * Math.sin(angle * 3 + p1) + 0.09 * Math.cos(angle * 5 + p2);
-      let color = (x + y) % 2 === 0 ? 0x2277a6 : 0x2a87b8;
-      if (dist < 0.78) { color = (x + y) % 2 === 0 ? 0x368c47 : 0x3ea052; grassTiles.push({ x: x * TILE + 16, y: y * TILE + 16 }); }
-      else if (dist < 0.92) { color = (x + y) % 2 === 0 ? 0xe5cf8a : 0xdcc278; sandTiles.push({ x: x * TILE + 16, y: y * TILE + 16 }); }
-      islandLayer.add(scene.add.rectangle(x * TILE + 16, y * TILE + 16, TILE, TILE, color));
+      let texKey = "waterTex";
+      if (dist < 0.78) { texKey = "grassTex"; grassTiles.push({ x: x * TILE + 16, y: y * TILE + 16 }); }
+      else if (dist < 0.92) { texKey = "sandTex"; sandTiles.push({ x: x * TILE + 16, y: y * TILE + 16 }); }
+      islandLayer.add(scene.add.image(x * TILE + 16, y * TILE + 16, texKey).setDepth(0));
     }
   }
 
@@ -535,7 +476,7 @@ function create() {
   for (let i = 0; i < caveCount; i++) {
     const pick = grassTiles[(i * 73 + seed) % Math.max(1, grassTiles.length)];
     if (!pick || Phaser.Math.Distance.Between(pick.x, pick.y, spawnX, spawnY) < 120) continue;
-    const hole = scene.add.rectangle(pick.x, pick.y, 44, 34, 0x202229).setDepth(3);
+    const hole = scene.add.rectangle(pick.x, pick.y, 44, 34, 0x1a1c22).setStrokeStyle(2, 0x5c6473).setDepth(3);
     const label = scene.add.text(pick.x, pick.y - 26, "CAVE", { fontSize: "10px", color: "#f5d879", backgroundColor: "#14181e", padding: { x: 3, y: 1 } }).setOrigin(0.5).setDepth(6);
     hole.setData("label", label);
     scene.physics.add.existing(hole, true);
@@ -571,7 +512,7 @@ function create() {
   scene.physics.world.setBounds(0, 0, WORLD_W, WORLD_H);
   scene.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
   scene.cameras.main.startFollow(player, true, 0.08, 0.08);
-  scene.cameras.main.setZoom(firstPerson && !inCave ? 1.45 : 1.0);
+  scene.cameras.main.setZoom(1.0);
 
   nightOverlay = scene.add.rectangle(0, 0, scene.scale.width, scene.scale.height, 0x0b1628, 0).setOrigin(0, 0).setScrollFactor(0).setDepth(9);
   caveDarkness = scene.add.graphics().setScrollFactor(0).setDepth(8).setVisible(false);
@@ -582,11 +523,10 @@ function create() {
   });
 
   cursors = scene.input.keyboard.createCursorKeys();
-  keys = scene.input.keyboard.addKeys("W,A,S,D,E,C,V");
+  keys = scene.input.keyboard.addKeys("W,A,S,D,E,C");
   scene.input.keyboard.on("keydown-E", () => interact());
   scene.input.keyboard.on("keydown-SPACE", () => interact());
   scene.input.keyboard.on("keydown-C", () => toggleCrouchStop());
-  scene.input.keyboard.on("keydown-V", () => toggleFirstPerson());
 
   bindDomEvents();
   syncHud(true);
@@ -598,7 +538,7 @@ function bindDomEvents() {
   domBound = true;
   document.getElementById("btn-create-world")?.addEventListener("click", createWorld);
   document.getElementById("btn-home")?.addEventListener("click", returnToHome);
-  document.getElementById("toggle-view")?.addEventListener("click", toggleFirstPerson);
+  document.getElementById("btn-textures")?.addEventListener("click", downloadIslandTextures);
   document.getElementById("btn-interact")?.addEventListener("pointerdown", (e) => { e.preventDefault(); interact(); });
   document.querySelectorAll("[data-dir]").forEach((btn) => {
     const dir = btn.dataset.dir;
@@ -649,15 +589,10 @@ function update(time, delta) {
 
   const cyclePos = (cycleElapsedMs % CYCLE_DURATION_MS) / CYCLE_DURATION_MS;
   const isNight = cyclePos >= NIGHT_START_RATIO;
-  const showSky = firstPerson && !inCave;
-  document.body.classList.toggle("fp-mode", showSky);
-
   if (nightOverlay) {
-    const target = inCave ? 0 : showSky ? 0.14 : (isNight ? 0.52 : 0);
+    const target = inCave ? 0 : (isNight ? 0.52 : 0);
     nightOverlay.alpha = Phaser.Math.Linear(nightOverlay.alpha, target, 0.02);
   }
-  if (islandLayer) islandLayer.setAlpha(showSky ? 0.62 : 1);
-  if (showSky) drawSky(cyclePos, time);
   if (inCave) drawCaveDarkness();
 
   hpDrainAccumulatorMs += delta;
@@ -691,7 +626,6 @@ function interact() {
   unlockAudio();
   const scene = activeScene || game.scene.scenes[0];
   if (!scene || !player || isLoadingCave) return;
-  swingHand();
 
   const equipped = hotbarSlots[activeSlot];
   if (equipped?.id === "coconut" && coconuts > 0 && hp < 100) {
@@ -762,7 +696,6 @@ function enterCaveWithLoader(scene) {
   document.getElementById("cave-loader")?.classList.add("show");
   setTimeout(() => {
     inCave = true;
-    document.body.classList.remove("fp-mode");
     scene.cameras.main.setZoom(1.0);
     islandLayer.setVisible(false); trees.setVisible(false); campfires.setVisible(false);
     caveEntrances.getChildren().forEach((h) => { h.setVisible(false); h.getData("label")?.setVisible(false); });
@@ -797,10 +730,6 @@ function exitCave() {
   caveEntrances.getChildren().forEach((h) => { h.setVisible(true); h.getData("label")?.setVisible(true); });
   const exitBtn = document.getElementById("btn-exit-cave");
   if (exitBtn) exitBtn.style.display = "none";
-  if (activeScene && firstPerson) {
-    document.body.classList.add("fp-mode");
-    activeScene.cameras.main.setZoom(1.45);
-  }
   player.setPosition(lastCaveEntrance.x, lastCaveEntrance.y); startMusicLoop();
   setStatusMessage("Back on the island."); syncHud(true); saveGame();
 }
